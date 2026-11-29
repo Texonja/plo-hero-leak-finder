@@ -151,7 +151,8 @@ def _opening_support(ranks, distinct, tops, _trip_span, suit_count, position):
             if not tops:
                 return ""
             pair = "king" if pair_rank == 13 else "queen"
-            return (f"Your pair can flop top set and you have position. Neither side card can make "
+            return ("Open from the button. Your high pair can flop top set and you have position on both blinds. "
+                    "Your draws are limited. Neither side card can make "
                     f"a straight together with a {pair}, and you have no ace-high suit.")
         return "Your high pair can flop top set, and you will act last after the flop."
     if not tops or len(distinct) != 4 or suit_count != 2:

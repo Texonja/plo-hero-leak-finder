@@ -68,15 +68,79 @@ class BetSizingTests(unittest.TestCase):
                     self.assertEqual(sizing(row[5]), label)
                     self.assertIn(label, describe(response.context))
 
+    def test_raise_increment_against_the_pot_after_call_on_both_networks(self):
+        from leakfinder.bet_sizing import action_fraction
+        from leakfinder.line_outcomes import decision_rows
+
+        for amount, fraction, key in [
+            (4.5, 1, "bet-3"),
+            (2.5, 0.5, "bet-1"),
+            (1.0, 0.125, "bet-0"),
+        ]:
+            for hand in decoded(
+                paired(
+                    [
+                        [
+                            ("A", "check", 0),
+                            ("B", "bet", 0.5),
+                            ("A", "raise", amount),
+                            ("B", "fold", 0),
+                        ]
+                    ]
+                )
+            ):
+                with self.subTest(room=hand.room, amount=amount):
+                    decisions, events = replay(hand)
+                    raise_, fold = events["Flop"][-2:]
+                    self.assertEqual(action_fraction(raise_), fraction)
+                    self.assertEqual(fold.facing, key.replace("bet-", "raise-"))
+                    obs = {r[1]: r for r in observations(hand, decisions, events)}
+                    self.assertEqual(obs[raise_.ref][4], fraction)
+                    self.assertEqual(obs[fold.ref][5], fraction)
+                    self.assertEqual(bet_size_key(fraction), key)
+                    faced = next(
+                        r[2][4] for r in decision_rows(hand) if r[1] == fold.ref
+                    )
+                    self.assertEqual(faced, "Raise " + sizing(fraction))
+
+    def test_v6_upgrade_restores_raw_raise_fractions_and_old_population_keys(self):
+        with closing(connect(":memory:")) as db:
+            initialize(db)
+            load_demo(db)
+            query = "SELECT rowid,chosen,faced FROM obs ORDER BY rowid"
+            expected = [tuple(r) for r in db.execute(query)]
+            contexts = [
+                tuple(r)
+                for r in db.execute("SELECT rowid,cell FROM decisions ORDER BY rowid")
+            ]
+            with db:
+                db.execute("UPDATE obs SET faced=9.9 WHERE faced IS NOT NULL")
+                db.execute("UPDATE obs SET chosen=NULL WHERE chosen IS NOT NULL")
+                db.execute(
+                    """UPDATE decisions SET cell=json_set(cell,'$[10]','open-99') WHERE cell LIKE '%"bet-%' OR cell LIKE '%"raise-%'"""
+                )
+                db.execute("PRAGMA user_version=6")
+            initialize(db)
+            self.assertEqual(expected, [tuple(r) for r in db.execute(query)])
+            self.assertEqual(
+                contexts,
+                [
+                    tuple(r)
+                    for r in db.execute(
+                        "SELECT rowid,cell FROM decisions ORDER BY rowid"
+                    )
+                ],
+            )
+
     def test_standard_sizes_in_demo_stay_together(self):
         with closing(connect(":memory:")) as db:
             initialize(db)
             load_demo(db)
             for fraction, total, expected_key in (
-                (1 / 3, 41, "bet-0"),
-                (0.5, 92, "bet-1"),
-                (0.75, 59, "bet-2"),
-                (1, 132, "bet-3"),
+                (1 / 3, 42, "bet-0"),
+                (0.5, 104, "bet-1"),
+                (0.75, 154, "bet-2"),
+                (1, 760, "bet-3"),
             ):
                 rows = db.execute(
                     "SELECT h.room,o.faced FROM obs o JOIN hands h ON h.id=o.hand WHERE o.faced BETWEEN ? AND ?",

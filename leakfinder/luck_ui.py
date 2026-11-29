@@ -13,17 +13,19 @@ from .storage import connect, profile
 from .table_ui import open_table
 
 COLUMNS = (
-    ("name", "Statistic", 275),
-    ("n", "Opportunities", 88),
-    ("observed", "Observed", 68),
-    ("expected", "Expected", 79),
-    ("difference", "Difference", 77),
-    ("pp", "Δ pp", 64),
-    ("sd", "Std. dev.", 66),
-    ("z", "z", 58),
-    ("percentile", "Percentile", 72),
-    ("status", "Interpretation", 162),
+    ("name", "Event", 316),
+    ("n", "Chances", 80),
+    ("observed", "Actual", 128),
+    ("expected", "Expected", 128),
+    ("difference", "Difference", 128),
+    ("status", "Result", 136),
 )
+DRAW_LABELS = {
+    "Flush draw → flush+": "Hit a flush draw",
+    "Straight draw → straight+": "Hit a straight draw",
+    "Set / two pair → full house+": "Set or two pair filled up",
+}
+STATUS_LABELS = {"Within range": "Usual variation", "No opportunities": "No chances"}
 HINTS = (
     "Any repeated rank, including trips and quads.",
     "Two, three or four aces in the four-card deal.",
@@ -41,8 +43,47 @@ HINTS = (
 )
 
 
-def fmt(value, digits=2):
-    return "—" if value is None else f"{value:,.{digits}f}"
+def row_status(row):
+    return "Check parser" if row["check_parser"] else row["status"]
+
+
+def display_row(name, row):
+    street, event = name.split(" · ", 1)
+    if street == "Combined":
+        street = "Turn + river"
+    label = f"{street} · {DRAW_LABELS.get(event, event)}"
+    n = row["n"]
+    status = row_status(row)
+    status = STATUS_LABELS.get(status, status)
+    if not n:
+        return label, "0", "—", "—", "—", status
+    actual = row["observed"]
+    expected = row["expected"]
+    diff = row["difference"]
+    direction = "fewer" if diff < 0 else "more"
+    return (
+        label,
+        f"{n:,}",
+        f"{actual:,}  ({actual / n:.2%})",
+        f"{expected:,.0f}  ({expected / n:.2%})",
+        f"{abs(diff):,.0f} {direction}" if abs(diff) >= 0.5 else "About even",
+        status,
+    )
+
+
+def report_summary(rows):
+    results = [row_status(row) for row in rows.values()]
+    counts = [
+        f"{results.count(status)} {label}"
+        for status, label in (
+            ("Check parser", "to check in the hand history"),
+            ("Unusual", "unusual"),
+            ("Within range", "within the usual range"),
+            ("Small sample", "with small samples"),
+        )
+        if status in results
+    ]
+    return f"Stats · {' · '.join(counts)}" if counts else "No chances in this selection"
 
 
 class LuckWindow:
@@ -74,7 +115,7 @@ class LuckWindow:
         )
         ttk.Label(
             body,
-            text="Luck tells you nothing about the quality of your play. This report has no effect on advice.",
+            text="Compare the cards you got with the odds. Advice is independent of these results.",
         ).pack(anchor="w")
         controls = ttk.Frame(body)
         controls.pack(fill="x", pady=7)
@@ -114,22 +155,35 @@ class LuckWindow:
         ttk.Checkbutton(
             options,
             variable=self.chart_on,
-            text="Show z-score chart",
+            text="Show difference chart",
             command=self.chart,
         ).pack(side="left", padx=14)
         self.status = tk.StringVar(self.win)
         ttk.Label(body, textvariable=self.status, foreground=MUTED).pack(
             anchor="w", pady=3
         )
-        area = ttk.Frame(body)
-        area.pack(fill="both", expand=True)
+        self.summary = tk.StringVar(self.win)
+        ttk.Label(body, textvariable=self.summary, font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", pady=(1, 6)
+        )
+        self.area = ttk.Frame(body)
+        self.area.pack(fill="both", expand=True)
+        self.chart_hint = ttk.Label(
+            body,
+            text="Longer bars show a bigger difference from what you'd usually see on that many chances.",
+            foreground=MUTED,
+        )
         self.canvas = tk.Canvas(
-            area, width=205, background="white", highlightthickness=0
+            self.area, width=244, background="white", highlightthickness=0
         )
         self.canvas.bind("<Configure>", lambda _: self.draw())
-        grid = ttk.Frame(area)
-        grid.pack(side="left", fill="both", expand=True)
-        self.table = table(grid, COLUMNS, heights=19)
+        self.results_grid = ttk.Frame(self.area)
+        self.results_grid.pack(side="left", fill="both", expand=True)
+        self.table = table(self.results_grid, COLUMNS, heights=19)
+        self.table.column("name", minwidth=290, stretch=False)
+        for key, _, width in COLUMNS[1:]:
+            self.table.heading(key, anchor="center")
+            self.table.column(key, anchor="center", minwidth=width - 8, stretch=True)
         self.table.bind("<Configure>", lambda _: self.win.after_idle(self.draw))
         previous_scroll = self.table.cget("yscrollcommand")
 
@@ -149,9 +203,8 @@ class LuckWindow:
         self.samples.pack(fill="x")
         ttk.Label(
             body,
-            text="With this many statistics, some will fall far from expectation by chance. "
-            "Unusual begins at |z| ≥ 3. Check parser begins at |z| ≥ 4 or an impossible event. "
-            "Under 30 expected hits, the percentile uses the exact mid-distribution and the sample is small.",
+            text="With many stats, a few can look unusual by chance. "
+            "Small sample means fewer than 30 expected hits.",
             wraplength=1100,
             foreground=MUTED,
         ).pack(anchor="w")
@@ -170,6 +223,7 @@ class LuckWindow:
         self.busy = True
         self.apply.state(["disabled"])
         self.status.set("Checking the local luck index…")
+        self.summary.set("")
         args = (
             self.room.get(),
             self.stakes.get(self.stake.get()),
@@ -199,9 +253,7 @@ class LuckWindow:
                             )
                         )
 
-                    updated = luck.refresh(
-                        db, progress, rejection_progress=rejection_progress
-                    )
+                    luck.refresh(db, progress, rejection_progress=rejection_progress)
                     aliases = sorted(
                         {n for names in profile(db).values() for n in names}
                     )
@@ -212,7 +264,7 @@ class LuckWindow:
                         )
                     }
                     result = luck.report(db, *args)
-                self.messages.put(("report", (result, updated, aliases, stakes, args)))
+                self.messages.put(("report", (result, aliases, stakes, args[-1])))
             except Exception as exc:
                 self.messages.put(("error", str(exc)))
 
@@ -240,35 +292,24 @@ class LuckWindow:
             pass
         self.timer = self.win.after(100, self.poll)
 
-    def show(self, result, updated, aliases, stakes, args):
+    def show(self, result, aliases, stakes, all_flops):
         self.result = result
         self.stakes = stakes
         self.alias_box.configure(values=["All selected", *aliases])
         self.stake_box.configure(values=["All stakes", *stakes])
         self.status.set(
-            f"{result['hands']:,} Hero hands · {updated:,} hands calculated · "
-            + ("All dealt flops" if args[-1] else "Flops seen by Hero")
-            + " · Every recorded turn and river counts, including after a fold."
+            f"{result['hands']:,} Hero hands · "
+            + ("All dealt flops" if all_flops else "Flops seen by Hero")
+            + " · Recorded turn and river cards count after a fold, too."
         )
+        self.summary.set(report_summary(result["rows"]))
         self.table.delete(*self.table.get_children())
         for i, (name, r) in enumerate(result["rows"].items()):
-            status = r["status"] + (" · Check parser" if r["check_parser"] else "")
             self.table.insert(
                 "",
                 "end",
                 iid=str(i),
-                values=(
-                    name,
-                    fmt(r["n"], 0),
-                    fmt(r["observed"], 0),
-                    fmt(r["expected"]),
-                    fmt(r["difference"]),
-                    fmt(r["pp"]),
-                    fmt(r["sd"]),
-                    fmt(r["z"]),
-                    fmt(r["percentile"]),
-                    status,
-                ),
+                values=display_row(name, r),
                 tags=("warning",)
                 if r["check_parser"] or r["status"] == "Unusual"
                 else (),
@@ -300,12 +341,15 @@ class LuckWindow:
             return
         i = int(selection[0])
         name = luck.NAMES[i]
-        self.hint.set(HINTS[i if i < 10 else 10 + (i - 10) % 3])
+        row = self.result["rows"][name]
+        hint = HINTS[i if i < 10 else 10 + (i - 10) % 3]
+        examples = self.result["examples"].get(name, ())
+        if row["check_parser"] and examples:
+            hint += " Review the example hands to check that their cards were imported correctly."
+        self.hint.set(hint)
         for child in self.samples.winfo_children():
             child.destroy()
-        for index, (hid, _, number, hero) in enumerate(
-            self.result["examples"].get(name, ())
-        ):
+        for index, (hid, _, number, hero) in enumerate(examples):
             ttk.Button(
                 self.samples,
                 text=f"Replay #{number}",
@@ -327,9 +371,11 @@ class LuckWindow:
 
     def chart(self):
         if self.chart_on.get():
-            self.canvas.pack(side="right", fill="y")
+            self.chart_hint.pack(anchor="w", before=self.area, pady=(0, 3))
+            self.canvas.pack(side="right", fill="y", before=self.results_grid)
             self.draw()
         else:
+            self.chart_hint.pack_forget()
             self.canvas.pack_forget()
 
     def draw(self):
@@ -346,19 +392,22 @@ class LuckWindow:
 
         for z in (-3, 0, 3):
             c.create_line(
-                x(z), 19, x(z), h - 8, fill="#a8b4be", dash=(3, 2) if z else ()
+                x(z), 25, x(z), h - 8, fill="#a8b4be", dash=(3, 2) if z else ()
             )
-            c.create_text(x(z), 10, text=str(z))
+        c.create_text(8, 12, text="Less often", anchor="w", fill=MUTED)
+        c.create_text(x(0), 12, text="Expected", fill=INK)
+        c.create_text(w - 8, 12, text="More often", anchor="e", fill=MUTED)
         for i, row in enumerate(rows):
             z = row["z"]
             box = self.table.bbox(str(i)) if self.table.exists(str(i)) else ()
             if z is not None and box:
                 y = self.table.winfo_rooty() - c.winfo_rooty() + box[1] + box[3] / 2
+                warn = row_status(row) in {"Check parser", "Unusual"}
                 c.create_rectangle(
                     x(0),
                     y - 4,
                     x(z),
                     y + 4,
-                    fill="#ed811e" if abs(z) >= 3 else "#37738a",
+                    fill="#ed811e" if warn else "#37738a",
                     outline="",
                 )

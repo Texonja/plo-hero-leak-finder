@@ -9,9 +9,8 @@ import threading
 import time
 import tkinter as tk
 import traceback
-import webbrowser
 from contextlib import closing, suppress
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from queue import Empty, Queue
 from tkinter import filedialog, messagebox, ttk
@@ -25,24 +24,10 @@ from .analysis import (
     update_comparison,
 )
 from .demo import demo_path, load_demo
-from .engine import METRICS
 from .home import BG, INK, MUTED, NAV, NAV_ACTIVE, ORANGE, HandReview
-from .hover_help import CONFIDENCE_HELP, tree_help
-from .review import Review
-from .review_queue import (
-    build_queue,
-    cached_guides,
-    guide_revision,
-    has_saved_batch,
-    latest_batch_rooms,
-    remember_batch,
-    review_selection,
-    save_guides,
-    update_guides,
-    validate_review_day,
-)
+from .mistakes import SCOPES, load_index, month_label
+from .review_queue import guide_revision, latest_batch_rooms, remember_batch
 from .storage import (
-    cohort,
     connect,
     data_revision,
     import_file_with_source,
@@ -51,21 +36,51 @@ from .storage import (
     set_profile,
 )
 
-REPORTS = [
+REPORTS = (
+    ("Hand review", "home"),
+    ("Mistakes by month", "month"),
+    ("Top leaks", "Lines"),
+    ("Your style vs the pool", "population"),
     ("Luck and variance", "Luck"),
-    ("By position", "Position"),
-    ("By street", "Street"),
-    ("By sizing", "Faced sizing"),
-    ("By hand class", "Hand class"),
-    ("By stack depth", "Stack depth"),
-    ("By stake", "Stake"),
-    ("By poker room", "Room"),
-    ("Sessions", "Session"),
-    ("Leak trends", "Trends"),
-    ("Vs opponent", "Opponent"),
-    ("By time period", "Month"),
-]
+)
+
+STYLE_ACTIONS = {
+    "OPEN": "open-raise",
+    "THREEBET": "3-bet against an open",
+    "BET_IP_VS_MISSED_FLOP_CB": "bet in position when the preflop raiser checks the flop",
+    "OOP_RESPONSE_VS_IP_FLOP_STAB_AFTER_MISSED_CB": "fold to a flop stab when out of position",
+    "BET_IP_VS_MISSED_TURN_CB": "bet in position when the flop bettor checks the turn",
+    "OOP_RESPONSE_VS_IP_TURN_STAB_AFTER_MISSED_CB": "fold to a turn stab when out of position",
+    "TURN_PROBE_AFTER_FLOP_CHECKBACK": "probe the turn after the flop checks through",
+    "FOLD_TO_TURN_PROBE": "fold to a turn probe",
+    "PFA_TURN_BARREL_AFTER_FLOP_CBET_CALLED": "fire a second barrel",
+    "FOLD_TO_TURN_BARREL_AFTER_FLOP_CALL": "fold to a second barrel",
+    "FOLD_TO_RIVER_PROBE": "fold to a river probe",
+    "RIVER_BARREL": "fire a third barrel",
+    "FOLD_TO_RIVER_BARREL_AFTER_FLOP_TURN_CALL": "fold to a third barrel",
+    "RIVER_PROBE": "probe the river after the turn checks through",
+}
 HISTORY_EXTENSIONS = frozenset({".txt", ".xml", ".sql", ".pghembk", ".zip"})
+ABOUT_TEXT = (
+    "Leak Finder flags likely mistakes using built-in rules and a local model. "
+    "It is not a solver. It stays silent when unsure, so it will miss some mistakes. "
+    "Your hands never leave your computer."
+)
+
+
+def show_about(parent):
+    return messagebox.showinfo("About PLO Hero Leak Finder", ABOUT_TEXT, parent=parent)
+
+
+def first_run_notice(parent, directory):
+    marker = directory / "about-acknowledged.txt"
+    with suppress(OSError):
+        if marker.read_text(encoding="utf-8").strip() == "1":
+            return
+    if show_about(parent) == messagebox.OK:
+        with suppress(OSError):
+            directory.mkdir(parents=True, exist_ok=True)
+            marker.write_text("1\n", encoding="utf-8")
 
 
 def hand_history_files(folder):
@@ -91,16 +106,17 @@ def hand_history_files(folder):
                 yield path
 
 
-def pct(x):
-    return "—" if x is None else f"{100 * x:.1f}%"
-
-
-def interval(bounds):
-    return (
-        "—"
-        if bounds is None
-        else " to ".join(f"{x * 100:+.1f}" for x in bounds) + " pp"
-    )
+def style_sentences(findings):
+    for finding in findings:
+        if finding.status == "Supported":
+            action = STYLE_ACTIONS.get(finding.node)
+            x, n, _, _ = finding.counts
+            if action and n:
+                direction = "more" if finding.gap > 0 else "less"
+                yield (
+                    f"You {action} {direction} often than the pool. "
+                    f"{x / n:.1%} for you and {finding.expected:.1%} for the pool."
+                )
 
 
 def readonly(widget, content):
@@ -204,6 +220,7 @@ def prepare_startup(root, path):
     threading.Thread(target=prepare, name="library-startup").start()
     root.after(50, poll)
     root.wait_variable(finished)
+    finished = None  # Release the Tk variable here, before starting review workers.
     progress.stop()
     window.destroy()
     error = result.get_nowait()
@@ -221,24 +238,17 @@ class Workspace:
         )
         self.db = open_library(self.path)
         self.busy = False
-        self.results = {}
-        self.queue = None
-        self.library_counts = (0, 0)
+        self.mistake_index = None
+        self.index_key = None
+        self.scope_months = {}
         self.room_results = {}
-        self.review_selections = {}
-        self.guide_index = None
         self.view = "home"
         self.jobs = Queue()
         self.room = tk.StringVar(value="Both")
         self.street = tk.StringVar(value="All streets")
-        self.scope = tk.StringVar(
-            value="Latest import" if has_saved_batch(self.db) else "All hands"
-        )
-        self.date_input = tk.StringVar()
-        self.active_review_date = ""
+        self.scope = tk.StringVar(value="Last 5 sessions")
         self.status = tk.StringVar(value="Ready")
         self.hero_text = tk.StringVar()
-        self.detail = tk.StringVar()
         root.title(f"PLO Hero Leak Finder · {__version__}")
         width = max(860, min(1220, root.winfo_screenwidth() - 40))
         height = max(535, min(770, root.winfo_screenheight() - 95))
@@ -312,7 +322,7 @@ class Workspace:
         ).pack(side="right", padx=16)
         shell = ttk.Frame(root)
         shell.pack(fill="both", expand=True)
-        nav = tk.Frame(shell, bg=NAV, width=166)
+        nav = tk.Frame(shell, bg=NAV, width=182)
         nav.pack(side="left", fill="y")
         nav.pack_propagate(False)
         self.nav_items = {}
@@ -352,10 +362,7 @@ class Workspace:
             b.pack(fill="x")
             self.nav_items[label] = b, marker
 
-        nav_section("Workspace")
-        navitem("Hand review", lambda: self.show_view("home"))
-        navitem("Population review", lambda: self.show_view("population"))
-        nav_section("Cash reports")
+        nav_section("Review")
         for title, dimension in REPORTS:
             navitem(title, lambda d=dimension: self.explore(d))
         self.container = ttk.Frame(shell, padding=(18, 12))
@@ -366,17 +373,6 @@ class Workspace:
         ttk.Label(bar, textvariable=self.heading, font=("Segoe UI", 20, "bold")).pack(
             side="left"
         )
-        self.import_btn = ttk.Button(
-            bar,
-            text="Import hands…",
-            style="Primary.TButton",
-            command=self.choose_files,
-        )
-        self.import_btn.pack(side="right")
-        self.hero_btn = ttk.Button(
-            bar, text="Hero aliases…", command=self.personal_hero
-        )
-        self.hero_btn.pack(side="right", padx=7)
         ttk.Label(self.container, textvariable=self.hero_text, foreground=MUTED).pack(
             anchor="w", pady=(3, 12)
         )
@@ -391,10 +387,11 @@ class Workspace:
             width=13,
         )
         self.room_box.pack(side="left", padx=(6, 16))
-        self.room_box.bind("<<ComboboxSelected>>", lambda _: self.refresh())
-        ttk.Label(controls, text="Street").pack(side="left")
+        self.room_box.bind("<<ComboboxSelected>>", self.change_room)
+        self.street_controls = ttk.Frame(controls)
+        ttk.Label(self.street_controls, text="Street").pack(side="left")
         self.street_box = ttk.Combobox(
-            controls,
+            self.street_controls,
             textvariable=self.street,
             values=("All streets", "Preflop", "Flop", "Turn", "River"),
             state="readonly",
@@ -402,34 +399,16 @@ class Workspace:
         )
         self.street_box.pack(side="left", padx=6)
         self.street_box.bind(
-            "<<ComboboxSelected>>", lambda _: self.refresh(filters_only=True)
-        )
-        ttk.Button(controls, text="Import history", command=self.diagnostics).pack(
-            side="right"
+            "<<ComboboxSelected>>", lambda _: self.paint_review()
         )
         self.scope_controls = ttk.Frame(controls)
         ttk.Label(self.scope_controls, text="Hands").pack(side="left")
         self.scope_box = ttk.Combobox(
-            self.scope_controls,
-            textvariable=self.scope,
-            values=("Latest import", "Last 5 sessions", "By date", "All hands"),
-            state="readonly",
-            width=13,
+            self.scope_controls, textvariable=self.scope, values=SCOPES,
+            state="readonly", width=19,
         )
         self.scope_box.pack(side="left", padx=6)
-        self.scope_box.bind("<<ComboboxSelected>>", self.select_hand_scope)
-        self.date_controls = ttk.Frame(self.scope_controls)
-        ttk.Label(self.date_controls, text="Date (YYYY-MM-DD)").pack(side="left")
-        self.review_date_entry = ttk.Entry(
-            self.date_controls, textvariable=self.date_input, width=12
-        )
-        self.review_date_entry.pack(side="left", padx=5)
-        self.review_date_entry.bind("<Return>", self.apply_review_date)
-        self.review_date_button = ttk.Button(
-            self.date_controls, text="Review date", command=self.apply_review_date
-        )
-        self.review_date_button.pack(side="left")
-        self.scope.trace_add("write", self.sync_date_controls)
+        self.scope_box.bind("<<ComboboxSelected>>", lambda _: self.paint_review())
         self.notice = tk.StringVar()
         self.notice_label = ttk.Label(
             self.container, textvariable=self.notice, foreground=INK, wraplength=650
@@ -443,71 +422,21 @@ class Workspace:
         self.body = ttk.Frame(self.container)
         self.body.pack(fill="both", expand=True)
         self.home = HandReview(self.body, self.open_item)
+        self.month_view = ttk.Frame(self.body)
+        self.month_table = table(self.month_view, [
+            ("month", "Month", 180), ("hands", "Hands played", 145),
+            ("mistakes", "Mistakes per 100 hands", 220),
+        ])
+        self.month_empty = ttk.Label(self.month_view, text="No dated hands for this room.")
         self.population = ttk.Frame(self.body)
-        book = ttk.Notebook(self.population)
-        book.pack(fill="both", expand=True)
-        self.book = book
-        self.tables = {}
-        for label in ("Exploratory", "Supported"):
-            pane = ttk.Frame(book, padding=9)
-            book.add(pane, text=label)
-            text = (
-                "Observed decisions, including sparse or unmatched situations."
-                if label == "Exploratory"
-                else "Audited decisions with a supported difference from the matched pool."
-            )
-            ttk.Label(pane, text=text).pack(anchor="w", pady=(0, 8))
-            tv = table(
-                pane,
-                [
-                    ("name", "Decision", 235),
-                    ("h", "Hero x/n¹", 87),
-                    ("p", "Pool x/n¹", 93),
-                    ("hero_rate", "Matched Hero", 94),
-                    ("ref", "Matched pool", 93),
-                    ("gap", "Gap", 77),
-                    ("int", "95% gap interval", 142),
-                    ("cov", "Coverage", 75),
-                ],
-            )
-            tv.bind("<<TreeviewSelect>>", lambda _, t=tv: self.select(t))
-            tv.bind("<Double-1>", lambda _, t=tv: self.open_selected(t))
-            tv.bind("<Return>", lambda _, t=tv: self.open_selected(t))
-            tree_help(tv, self.population_help)
-            self.tables[label] = tv
-        book.bind("<<NotebookTabChanged>>", lambda _: self.select(self.current_table()))
-        ttk.Label(
-            self.population,
-            text="¹ Counts include all eligible choices. Matched rates use Hero’s context mix. A frequency difference calls for hand review.",
-            foreground=MUTED,
-        ).pack(anchor="w", pady=(8, 2))
-        bottom = ttk.Frame(self.population)
-        bottom.pack(fill="x")
-        ttk.Label(
-            bottom, textvariable=self.detail, wraplength=815, justify="left"
-        ).pack(side="left", fill="x", expand=True)
-        ttk.Button(
-            bottom,
-            text="Review hands →",
-            command=lambda: self.open_selected(self.current_table()),
-        ).pack(side="right", padx=(8, 0))
+        ttk.Label(self.population, text="A difference in style is not a mistake.").pack(anchor="w")
+        self.population_text = tk.StringVar()
+        ttk.Label(self.population, textvariable=self.population_text, wraplength=730,
+                  justify="left").pack(anchor="w", pady=(16, 0))
         self.show_view("home")
         self.update_profile()
         self.refresh()
-        self.poll_timer = self.root.after(100, self.poll)
-
-    def population_help(self, column, _row):
-        return {
-            "name": "The decision and action measured by this statistic.",
-            "h": "Hero actions divided by all eligible Hero opportunities.",
-            "p": "Opponent actions divided by all eligible opponent opportunities.",
-            "hero_rate": "Hero's action frequency in matched contexts.",
-            "ref": "The matched opponent frequency, weighted to Hero's mix of contexts.",
-            "gap": "Matched Hero frequency minus matched opponent frequency, in percentage points.",
-            "int": CONFIDENCE_HELP
-            + " Here the estimated value is the matched frequency gap.",
-            "cov": "Share of Hero's eligible opportunities covered by the matched comparison.",
-        }.get(column)
+        self.poll_timer = self.root.after(70, self.poll)
 
     def make_menus(self):
         bar = tk.Menu(self.root)
@@ -540,96 +469,43 @@ class Workspace:
             ],
         )
         add_menu("Player", [("Personal Hero aliases…", self.personal_hero)])
-        add_menu(
-            "Reports",
-            [
-                ("Hand review", lambda: self.show_view("home")),
-                ("Population review", lambda: self.show_view("population")),
-            ]
-            + [(n, lambda d=d: self.explore(d)) for n, d in REPORTS]
-            + [
-                (None, None),
-                ("BTN vs CO · public CPU pilot", self.open_btn_co_pilot),
-                (
-                    "BTN vs CO · hand guide",
-                    lambda: self.open_btn_co_pilot("BTN-CO-guide.html"),
-                ),
-                (
-                    "PLO4 preflop and postflop guide",
-                    lambda: self.open_btn_co_pilot("PLO4-guide.html"),
-                ),
-                (
-                    "Opponent range audit",
-                    lambda: self.open_btn_co_pilot("PLO4-opponent-range-audit.html"),
-                ),
-                (
-                    "Flop and turn range audit",
-                    lambda: self.open_btn_co_pilot("PLO4-flop-turn-range.html"),
-                ),
-                (
-                    "Flop and turn opponent history audit",
-                    lambda: self.open_btn_co_pilot("PLO4-flop-turn-history.html"),
-                ),
-            ],
+        self.reports_menu = add_menu(
+            "Reports", [(name, lambda d=dimension: self.explore(d)) for name, dimension in REPORTS]
         )
+        self.help_menu = add_menu("Help", [("About", lambda: show_about(self.root))])
         self.root.configure(menu=bar)
         self.root.bind("<Control-o>", lambda _: self.choose_files())
 
-    def open_btn_co_pilot(self, filename="BTN-vs-CO.html"):
-        report = Path(__file__).resolve().parents[1] / "pilots" / "btn_co" / filename
-        if not report.is_file() or not webbrowser.open(report.as_uri()):
-            messagebox.showinfo(
-                "BTN vs CO", f"Open the local report:\n{report}", parent=self.root
-            )
-
     def show_view(self, view):
+        views = {"home": self.home, "month": self.month_view, "population": self.population}
+        if view not in views:
+            return
         self.view = view
-        self.home.pack_forget()
-        self.population.pack_forget()
+        for widget in views.values():
+            widget.pack_forget()
         self.scope_controls.pack_forget()
+        self.street_controls.pack_forget()
         if view == "home":
-            self.heading.set("Hands to review")
+            self.street_controls.pack(side="left")
             self.scope_controls.pack(side="left", padx=(12, 0))
-            self.home.pack(fill="both", expand=True)
-        else:
-            self.heading.set("Population review")
-            self.population.pack(fill="both", expand=True)
-        active = "Hand review" if view == "home" else "Population review"
+        views[view].pack(fill="both", expand=True)
+        active = next(label for label, dimension in REPORTS if dimension == view)
+        self.heading.set(active)
         for label, (button, marker) in self.nav_items.items():
             button.configure(bg="#ffd7ae" if label == active else NAV)
             marker.configure(bg=INK if label == active else NAV)
+        if view == "month":
+            self.paint_months()
+        elif view == "population":
+            self.paint_population()
 
-    def sync_date_controls(self, *_):
-        if self.scope.get() == "By date":
-            self.date_controls.pack(side="left", padx=(5, 0))
-        else:
-            self.date_controls.pack_forget()
-
-    def select_hand_scope(self, _event=None):
-        if self.scope.get() == "By date":
-            self.date_input.set(
-                self.active_review_date or (date.today() - timedelta(days=1)).isoformat()
-            )
-            self.apply_review_date()
-        else:
-            self.refresh(filters_only=True)
-
-    def apply_review_date(self, _event=None):
-        if self.busy:
-            return
-        try:
-            self.active_review_date = validate_review_day(self.date_input.get().strip())
-        except ValueError as exc:
-            self.status.set(str(exc))
-            self.review_date_entry.focus_set()
-            return
-        self.date_input.set(self.active_review_date)
-        self.home.show_hands = True
-        self.home.show_critiques = False
-        self.home.show_study = False
-        self.home.differences.set(False)
-        self.home.critique_spot.current(0)
-        self.refresh(filters_only=True)
+    def change_room(self, _event=None):
+        self.update_scopes()
+        self.paint_review()
+        if self.view == "month":
+            self.paint_months()
+        elif self.view == "population":
+            self.paint_population()
 
     def import_notice(self, text):
         self.notice.set(text)
@@ -642,18 +518,21 @@ class Workspace:
             return
         from .table_ui import open_table
 
-        return open_table(self.root, self.path, item.hand, item.ref, hero=item.hero, study=item.status == "Study")
+        return open_table(self.root, self.path, item.hand, item.ref, hero=item.hero)
 
     def explore(self, dimension):
         if self.busy:
             return
-        if dimension == "Luck":
+        if dimension in {"home", "month", "population"}:
+            self.show_view(dimension)
+        elif dimension == "Lines":
+            from .line_ui import LineWindow
+
+            return LineWindow(self.root, self.path, self.room.get())
+        elif dimension == "Luck":
             from .luck_ui import LuckWindow
 
             return LuckWindow(self.root, self.path, self.room.get())
-        from .explorer import open_explorer
-
-        return open_explorer(self.root, self.path, self.room.get(), dimension=dimension)
 
     def switch_library(self, demo, refresh=True):
         if self.busy:
@@ -665,22 +544,13 @@ class Workspace:
             self.db, self.path, self.is_demo = db, path, demo
             self.room.set("Both")
             self.street.set("All streets")
-            self.results = {}
-            self.scope.set("Latest import" if has_saved_batch(self.db) else "All hands")
-            self.active_review_date = ""
-            self.date_input.set("")
-            self.library_counts = (0, 0)
+            self.scope.set("Last 5 sessions")
+            self.mistake_index = self.index_key = None
             self.room_results.clear()
-            self.review_selections.clear()
-            self.guide_index = None
-            self.queue = None
-            self.home.show_study = self.home.show_critiques = False
-            self.home.show_hands = True
-            self.home.differences.set(False)
-            self.home.clear("Finding Hero decisions…")
+            self.home.show_recurring = False
+            self.home.clear("Finding mistakes…")
             self.import_notice("")
             self.show_view("home")
-            self.paint()
             self.update_profile()
         if refresh:
             self.refresh()
@@ -689,9 +559,6 @@ class Workspace:
     def personal_hero(self):
         if self.switch_library(False, refresh=False):
             self.choose_hero()
-
-    def current_table(self):
-        return self.tables[self.book.tab(self.book.select(), "text")]
 
     def update_profile(self):
         aliases = profile(self.db)
@@ -714,13 +581,9 @@ class Workspace:
         if self.busy:
             return
         self.busy = True
-        self.import_btn.state(["disabled"])
-        self.hero_btn.state(["disabled"])
         self.room_box.configure(state="disabled")
         self.street_box.configure(state="disabled")
         self.scope_box.configure(state="disabled")
-        self.review_date_entry.state(["disabled"])
-        self.review_date_button.state(["disabled"])
         for label in ("Library", "Import", "Player", "Reports"):
             self.menu.entryconfigure(label, state="disabled")
         current_path = self.path
@@ -748,24 +611,22 @@ class Workspace:
                         self.home.summary.set(msg[1])
                     continue
                 self.busy = False
-                self.import_btn.state(["!disabled"])
-                self.hero_btn.state(["!disabled"])
                 self.room_box.configure(state="readonly")
                 self.street_box.configure(state="readonly")
                 self.scope_box.configure(state="readonly")
-                self.review_date_entry.state(["!disabled"])
-                self.review_date_button.state(["!disabled"])
                 for label in ("Library", "Import", "Player", "Reports"):
                     self.menu.entryconfigure(label, state="normal")
                 if msg[0] == "error":
                     self.status.set("Operation failed · " + msg[1])
                     if self.view == "home":
                         self.home.clear("The analysis could not finish. " + msg[1])
+                    elif self.view == "population":
+                        self.population_text.set("Could not compare your play with the pool. " + msg[1])
                 else:
                     msg[1](msg[2])
         except Empty:
             pass
-        self.poll_timer = self.root.after(100, self.poll)
+        self.poll_timer = self.root.after(70, self.poll)
 
     def close(self):
         self.root.after_cancel(self.poll_timer)
@@ -799,7 +660,7 @@ class Workspace:
         if not self.switch_library(False, refresh=False):
             return
         self.show_view("home")
-        if self.queue is None:
+        if self.mistake_index is None:
             self.home.clear("Reading the selected files…")
         self.import_notice("")
         previous_status = self.status.get()
@@ -837,11 +698,8 @@ class Workspace:
         def done(result):
             added, totals, failures, file_count = result
             if added:
-                self.home.show_hands = True
-                self.home.show_study = False
-                self.home.show_critiques = False
-                self.home.differences.set(False)
-                self.scope.set("Latest import")
+                self.home.show_recurring = False
+                self.scope.set("Last 5 sessions")
                 self.room.set("Both")
                 self.street.set("All streets")
                 msg = "Import complete    " + "   ·   ".join(
@@ -859,23 +717,14 @@ class Workspace:
                 msg += f"   ·   {len(failures)} failed file(s)"
                 self.show_import_errors(failures)
             self.import_notice(msg)
-            cached = self.room_results.get(self.room.get())
             aliases = profile(self.db)
-            names = tuple((r, n) for r in sorted(aliases) for n in aliases[r])
-            if (
-                not added
-                and self.queue is not None
-                and cached
-                and cached[0] == (self.room.get(), data_revision(self.db), names)
-            ):
+            if not added and self.index_key == self.library_key(self.db):
                 self.status.set(previous_status)
             elif added and any(not aliases[r] for r in latest_batch_rooms(self.db)):
-                self.home.clear(
-                    "Select your Hero screen name to see the imported decisions."
-                )
+                self.home.clear("Select your Hero screen name to see your mistakes.")
                 self.choose_hero()
             else:
-                self.refresh()
+                self.refresh(prepare=added)
 
         self.work(run, done)
 
@@ -936,218 +785,149 @@ class Workspace:
             )
             win.destroy()
             self.update_profile()
-            self.refresh()
+            self.refresh(prepare=True)
 
         ttk.Button(
             box, text="Apply Hero selection", style="Primary.TButton", command=save
         ).pack(anchor="e", pady=(12, 0))
         win.protocol("WM_DELETE_WINDOW", lambda: (win.destroy(), self.refresh()))
 
-    def refresh(self, filters_only=False):
+    @staticmethod
+    def library_key(db):
+        names = tuple(tuple(row) for row in db.execute(
+            "SELECT room,name FROM aliases ORDER BY room,name"
+        ))
+        return data_revision(db), names
+
+    def refresh(self, *, prepare=False):
         if self.busy:
             return
-        room = self.room.get()
-        street, scope = self.street.get(), self.scope.get()
-        day = self.active_review_date if scope == "By date" else ""
-        self.status.set(
-            "Finding hands to review…"
-            if filters_only
-            else "Matching decision contexts…"
-        )
-        if self.view == "home":
-            self.home.show_study = self.home.show_critiques = False
-            self.home.show_hands = True
-            self.home.differences.set(False)
-            self.home.clear("Finding Hero decisions…")
-
-        def done(result):
-            (
-                findings,
-                e,
-                t,
-                self.queue,
-                key,
-                revision,
-                guide,
-                selection_key,
-                selection,
-            ) = result
-            self.review_selections[room, scope] = selection_key, selection
-            self.room_results[room] = key, findings, e, t
-            self.guide_index = revision, guide
-            self.results = findings
-            self.library_counts = e, t
-            self.scope.set(self.queue.scope)
-            action = None
-            if not t:
-                if self.queue.scope == "Latest import":
-                    empty = "This import has no accepted PLO4 hands for the selected room. Import history lists the files and any excluded records."
-                    action = ("Import history", self.diagnostics)
-                else:
-                    empty = "No imported hands for this room yet."
-                    action = ("Import hands…", self.choose_files)
-            elif not e:
-                empty = "No hands match this Hero selection. Check the screen name for each room in the imported histories."
-                action = ("Select Hero…", self.personal_hero)
-            elif self.queue.scope == "Latest import" and not self.queue.hand_count:
-                empty = "This import contains no eligible hands for the selected Hero and room. Import history lists excluded records."
-                action = ("Import history", self.diagnostics)
-            elif self.queue.day and not self.queue.hand_count:
-                empty = f"No eligible Hero hands were played on {self.queue.day} in the selected room."
-            else:
-                empty = "No action flagged for review in this selection."
-            self.home.paint(self.queue, empty, action)
-            self.paint()
-            coverage = f"{t:,} imported hands   ·   {e:,} eligible Hero hands"
-            if t != e:
-                coverage += f"   ·   {t - e:,} outside this profile or conflicting"
-            self.status.set(coverage)
-
+        if not self.is_demo and not prepare and self.index_key == self.library_key(self.db):
+            self.paint_review()
+            return
+        self.home.clear("Finding mistakes…")
+        self.status.set("Checking the hand review index…")
         demo = self.is_demo
-        previous_comparison = self.room_results.get(room)
-        cached_index = self.guide_index
-        previous_selection = self.review_selections.get((room, scope))
 
         def read(db):
             if demo:
                 load_demo(db)
-            db.execute("BEGIN")
-            # Imports commit atomically. Reuse a room comparison on a street/scope
-            # change only while both its source data and Hero profile still match.
-            key = (
-                room,
-                data_revision(db),
-                tuple(
-                    tuple(row)
-                    for row in db.execute(
-                        "SELECT room,name FROM aliases ORDER BY room,name"
-                    )
-                ),
-            )
-            revision = guide_revision(key[1:])
-            batch = tuple(
-                r[0]
-                for r in db.execute("SELECT source FROM review_batch ORDER BY source")
-            )
-            selection_key = (key, batch, day)
-            if previous_selection and previous_selection[0] == selection_key:
-                selection = previous_selection[1]
-            else:
-                selection = review_selection(db, room, scope, day=day)
-            high = db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]
-            population_key = comparison_revision(room, key[1], high, key[2])
-            comparison = (
-                previous_comparison[1:]
-                if previous_comparison and previous_comparison[0] == key
-                else cached_comparison(db, room, population_key)
-            )
-            if comparison is None:
-                items, e, t = update_comparison(db, room, population_key)
-                findings = {f.node: f for f in items}
-            else:
-                findings, e, t = comparison
-            guide = (
-                cached_index[1]
-                if cached_index and cached_index[0] == revision
-                else cached_guides(db, "Both", revision)
-            )
-            needs_index = guide is None
-            if needs_index:
-                self.jobs.put(("progress", "Updating the hand review index…"))
-                cohort(db, "Both")
-                todo = 0
+            key = self.library_key(db)
 
-                def plan(total):
-                    nonlocal todo
-                    todo = total
-                    if todo:
-                        self.jobs.put(("progress", f"Updating the review index · {todo:,} hands to check"))
+            def progress(n):
+                self.jobs.put(("progress", f"Checking for mistakes · {n:,} hands checked"))
 
-                def checked(n):
-                    self.jobs.put(("progress", f"Updating the review index · {n:,} of {todo:,} hands checked"))
+            def workload(n):
+                if n:
+                    self.jobs.put(("progress", f"Checking {n:,} hands for mistakes…"))
 
-                guide = update_guides(
-                    db,
-                    "Both",
-                    revision,
-                    checked,
-                    workload=plan,
-                )
-            queue = build_queue(
-                db,
-                room,
-                findings=findings,
-                street=street,
-                scope=scope,
-                day=day,
-                guide_index=guide,
-                selection=selection,
-            )
-            db.commit()
-            if comparison is None:
-                save_comparison(db, room, population_key, findings, e, t)
-            if needs_index:
-                save_guides(db, "Both", revision, guide)
-            return (
-                findings,
-                e,
-                t,
-                queue,
-                key,
-                revision,
-                guide,
-                selection_key,
-                selection,
-            )
+            index = load_index(db, guide_revision(key), progress, workload)
+            warnings = self.prepare_reports(db) if prepare and any(index.played.values()) else ()
+            return key, index, warnings
+
+        def done(result):
+            self.index_key, self.mistake_index, warnings = result
+            self.room_results.clear()
+            self.update_scopes()
+            self.paint_review()
+            if self.view == "month":
+                self.paint_months()
+            if warnings:
+                self.import_notice(self.notice.get() + "\n" + "\n".join(warnings))
 
         self.work(read, done)
 
-    def paint(self):
-        for tv in self.tables.values():
-            tv.delete(*tv.get_children())
-        for f in self.results.values():
-            m = METRICS[f.node]
-            if self.street.get() not in ("All streets", m.street):
-                continue
-            hx = sum(c.hx for c in f.cells.values())
-            px = sum(c.px for c in f.cells.values())
-            vals = [
-                m.label,
-                f"{hx:,}/{f.hero:,}",
-                f"{px:,}/{f.pool:,}",
-                pct(f.counts[0] / f.counts[1] if f.counts[1] else None),
-                pct(f.expected),
-                f"{100 * f.gap:+.1f} pp" if f.gap is not None else "—",
-                interval(f.interval),
-                pct(f.counts[1] / f.hero if f.hero else None),
-            ]
-            self.tables[f.status].insert("", "end", iid=f.node, values=vals)
-        for tv in self.tables.values():
-            if tv.get_children():
-                tv.selection_set(tv.get_children()[0])
-        self.select(self.current_table())
+    def prepare_reports(self, db):
+        from . import luck
+        from .line_ui import top_spots
 
-    def select(self, tv):
-        selected = tv.selection()
-        if not selected or selected[0] not in self.results:
-            self.detail.set(
-                "Import completed histories and select Hero."
-                if not self.results
-                else "No observations in this view."
-            )
-            return
-        f = self.results[selected[0]]
-        x, n, px, p = f.counts
-        self.detail.set(
-            f"Matched Hero {x:,}/{n:,} · matched pool {px:,}/{p:,} raw · {f.blocks[0]}/{f.blocks[1]} Hero/pool days. {f.note}"
-        )
+        def progress(label, n):
+            self.jobs.put(("progress", f"Preparing {label} · {n:,} hands checked"))
 
-    def open_selected(self, tv):
-        if self.busy or not tv.selection():
-            return
-        return Review(
-            self.root, self.path, self.room.get(), self.results[tv.selection()[0]]
+        def style():
+            key = self.library_key(db)
+            self.read_style(db, "Both", key)
+
+        steps = (
+            ("Top leaks", lambda: top_spots(db, "Both", lambda n: progress("Top leaks", n))),
+            ("Your style vs the pool", style),
+            ("Luck and variance", lambda: (luck.refresh(db, lambda n: progress("Luck and variance", n)),
+                                           luck.report(db))),
         )
+        warnings = []
+        for name, run in steps:
+            self.jobs.put(("progress", f"Preparing {name}…"))
+            try:
+                run()
+            except Exception as exc:
+                warnings.append(f"Could not prepare {name}. {exc}")
+        return warnings
+
+    def update_scopes(self):
+        months = self.mistake_index.room_months(self.room.get()) if self.mistake_index else ()
+        self.scope_months = {month_label(m): m for m in sorted(months, reverse=True)}
+        choices = (*SCOPES[:-1], *self.scope_months, SCOPES[-1])
+        self.scope_box.configure(values=choices)
+        if self.scope.get() not in choices:
+            self.scope.set("Last 5 sessions")
+
+    def paint_review(self):
+        if self.mistake_index is None:
+            return
+        index = self.mistake_index
+        scope = self.scope_months.get(self.scope.get(), self.scope.get())
+        room = self.room.get()
+        flags, hands = index.select(room, scope, self.street.get())
+        played = sum(n for r, n in index.played.items() if room in ("Both", r))
+        imported = sum(n for r, n in index.imported.items() if room in ("Both", r))
+        if not imported:
+            empty = "Import hand histories to look for mistakes."
+        elif not played:
+            empty = "Choose your Hero screen name to review your hands."
+        elif not hands:
+            empty = "No hands were played in this selection."
+        else:
+            empty = "No mistakes flagged in this selection."
+        self.home.paint(flags, hands, empty)
+        self.status.set(f"{imported:,} imported hands   ·   {played:,} hands played by you")
+
+    def paint_months(self):
+        rows = self.mistake_index.monthly(self.room.get()) if self.mistake_index else ()
+        self.month_table.delete(*self.month_table.get_children())
+        for month, hands, rate in rows:
+            self.month_table.insert("", "end", values=(month_label(month), f"{hands:,}", f"{rate:.2f}"))
+        if rows:
+            self.month_empty.pack_forget()
+        else:
+            self.month_empty.pack(anchor="w")
+
+    @staticmethod
+    def read_style(db, room, key):
+        high = db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]
+        revision = comparison_revision(room, key[0], high, key[1])
+        cached = cached_comparison(db, room, revision)
+        if cached is not None:
+            return tuple(style_sentences(cached[0].values()))
+        findings, eligible, total = update_comparison(db, room, revision)
+        save_comparison(db, room, revision, {f.node: f for f in findings}, eligible, total)
+        return tuple(style_sentences(findings))
+
+    def paint_population(self):
+        if self.busy:
+            return
+        room = self.room.get()
+        key = self.library_key(self.db)
+        cached = self.room_results.get(room)
+        if cached and cached[0] == key:
+            self.population_text.set("\n\n".join(cached[1]) or "No clear differences for this room yet.")
+            return
+        self.population_text.set("Comparing your play with the pool…")
+
+        def done(sentences):
+            self.room_results[room] = key, sentences
+            self.population_text.set("\n\n".join(sentences) or "No clear differences for this room yet.")
+
+        self.work(lambda db: self.read_style(db, room, key), done)
 
     def show_import_errors(self, failures):
         win = tk.Toplevel(self.root)
@@ -1234,6 +1014,7 @@ def main():
         app = Workspace(root, path, start_demo=start_demo)
         try:
             root.deiconify()
+            first_run_notice(root, default.parent)
             root.mainloop()
         finally:
             app.close()

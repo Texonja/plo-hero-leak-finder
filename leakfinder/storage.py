@@ -19,7 +19,7 @@ from .importers import Excluded, Record, decode, sources
 from .library_backup import backup_before_upgrade
 from .statistics import observations, settlements, tags
 
-LIBRARY_VERSION = 6
+LIBRARY_VERSION = 7
 POSSIBLE_GROUP = re.compile(r"[.,]\d{3}(?![\d.,])|&#")
 
 SCHEMA = """
@@ -77,7 +77,7 @@ def initialize(db):
         # executescript() would commit the lock before creating these tables.
         for statement in SCHEMA.strip().splitlines():
             db.execute(statement)
-        if version:
+        if 0 < version < 6:
             from .runout_upgrade import repair_records
 
             repair_records(db)
@@ -96,17 +96,9 @@ def initialize(db):
                 )
                 ds, events = replay(hand)
                 store_facts(db, row["id"], hand, ds, events)
-        elif version in (2, 3):
-            # The exact fraction faced is already recorded alongside each
-            # decision. Reclassify its context without replaying any histories.
-            db.create_function("lf_bet_size_key", 1, bet_size_key, deterministic=True)
-            db.execute("""UPDATE decisions AS d
-                SET cell=json_set(d.cell,'$[10]',lf_bet_size_key(o.faced))
-                FROM obs AS o
-                WHERE o.hand=d.hand AND o.actor=d.actor AND o.ref=d.ref
-                AND o.faced IS NOT NULL AND d.cell LIKE '%"bet-%'
-                AND json_extract(d.cell,'$[10]') <> lf_bet_size_key(o.faced)""")
-        if version in (1, 2, 3):
+        elif version:
+            migrate_raise_sizes(db)
+        if version:
             db.execute("DELETE FROM review_comparison_cache")
         if version in (1, 2, 3, 4):
             # Only the previous selection needs reconstruction. Older releases
@@ -114,12 +106,26 @@ def initialize(db):
             db.execute("""INSERT OR IGNORE INTO import_delta
                 SELECT o.source,o.hand,0 FROM review_batch b JOIN origins o ON o.source=b.source
                 WHERE o.rowid=(SELECT min(p.rowid) FROM origins p WHERE p.hand=o.hand)""")
-        if version == 4:
-            from .analysis import migrate_v4_comparisons
-
-            migrate_v4_comparisons(db)
         db.execute(f"PRAGMA user_version={LIBRARY_VERSION}")
     db.execute("PRAGMA journal_mode=WAL")
+
+
+def migrate_raise_sizes(db):
+    """Reprice recorded raises from the original ledger, preserving row identities."""
+    rows = db.execute("""SELECT h.id,h.room,o.raw,o.locator FROM hands h JOIN origins o
+        ON o.rowid=(SELECT min(rowid) FROM origins WHERE hand=h.id)
+        WHERE EXISTS(SELECT 1 FROM obs WHERE hand=h.id)
+           OR EXISTS(SELECT 1 FROM decisions WHERE hand=h.id)""")
+    for hid, room, raw, locator in rows:
+        hand = decode(Record(room, zlib.decompress(raw).decode(), locator))
+        decisions, events = replay(hand)
+        db.executemany("""UPDATE obs SET chosen=?,faced=? WHERE hand=? AND actor=? AND ref=?
+            AND (chosen IS NOT ? OR faced IS NOT ?)""",
+            ((chosen, faced, hid, actor, ref, chosen, faced)
+             for actor, ref, _, _, chosen, faced, _, _ in observations(hand, decisions, events)
+             if chosen is not None or faced is not None))
+        db.executemany("""UPDATE decisions SET cell=? WHERE hand=? AND node=? AND ref=?
+            AND cell<>?""", ((d.context, hid, d.node, d.event.ref, d.context) for d in decisions))
 
 
 def store_facts(db, hid, h, decisions, events):

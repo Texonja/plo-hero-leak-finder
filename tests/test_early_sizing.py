@@ -86,8 +86,7 @@ class EarlySizingTests(unittest.TestCase):
                     result.historical_comparison,
                     ("bet 33%", "bet in the >62.5–87.5% pot group"),
                 )
-                self.assertIn("fold 100 · call 15 · raise 5", result.text)
-                self.assertEqual(result.text.count("fold 100 · call 15 · raise 5"), 1)
+                self.assertEqual(result.text.count("100 folds, 15 calls and 5 raises"), 1)
                 self.assertEqual(len(result.matched_sources), 360)
                 earlier = clock(snap.stamp) - timedelta(days=7)
                 one_date = tuple(replace(r, started=earlier) for r in large_fold)

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import NamedTuple
 
 from .analysis import wilson
+from .distill_runtime import distilled_critique
 from .critique import action_critique, evidence_label, stack_context
 from .early_postflop import next_draws
 from .explorer import session_keys
@@ -31,7 +32,7 @@ from .vendor.common import RANK_VALUE
 from .vendor.primitives import best_plo_hand
 
 REVIEW_PAGE_SIZE = 12
-GUIDE_CACHE_VERSION = 16
+GUIDE_CACHE_VERSION = 21
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class ReviewItem:
     review_reason: str = ""
     session: str = ""
     pot_bb: float = 0
+    judge_rows: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,7 @@ class ReviewQueue:
     study: tuple = ()
     critiques: tuple = ()
     day: str = ""
+    judgments: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -163,7 +166,19 @@ def _guide_key(revision):
     return None
 
 
-def cached_guides(db, room, revision):
+def restore_items(entries):
+    return tuple(
+        ReviewItem(**(item | {
+            "cards": tuple(item["cards"]),
+            "judge_rows": tuple(
+                (heading, tuple(parts)) for heading, parts in item.get("judge_rows", ())
+            ),
+        }))
+        for item in entries
+    )
+
+
+def cached_guides(db, room, revision, *, critiques_only=False):
     row = db.execute(
         "SELECT payload FROM review_guide_cache WHERE room=? AND revision=?",
         (room, revision),
@@ -174,20 +189,16 @@ def cached_guides(db, room, revision):
         counts, entries, study, critiques = json.loads(zlib.decompress(row[0]))
         if set(counts) != set(STREETS):
             return None
-
-        def restore(entries):
-            return tuple(
-                ReviewItem(**(i | {"cards": tuple(i["cards"])})) for i in entries
-            )
-
+        if critiques_only:
+            return restore_items(critiques)
         return GuideIndex(
             {
                 street: tuple(tuple(row) for row in rows)
                 for street, rows in counts.items()
             },
-            restore(entries),
+            restore_items(entries),
             tuple(StudySpot(*entry[:12], tuple(entry[12]), *entry[13:]) for entry in study),
-            restore(critiques),
+            restore_items(critiques),
         )
     except (TypeError, ValueError, IndexError, KeyError, AttributeError, zlib.error):
         return None
@@ -527,8 +538,9 @@ def _index_hands(db, room, progress, sessions, *, hands=None, audit=None, stats=
                 advice = apply_history(snap, advice, history)
             if audit is not None:
                 audit(event, snap, advice)
-            critique = action_critique(snap, event, advice)
-            if critique:
+            for critique in (action_critique(snap, event, advice), distilled_critique(event, snap)):
+                if critique is None:
+                    continue
                 position = next(s.position for s in snap.seats if s.is_hero)
                 played = event.action
                 if event.amount:
@@ -554,6 +566,7 @@ def _index_hands(db, room, progress, sessions, *, hands=None, audit=None, stats=
                         critique.reason,
                         pot_bb=snap.pot / snap.bb,
                         priority=critique.review_priority,
+                        judge_rows=getattr(critique, "judge_rows", ()),
                     )
                 )
             if advice is None:
@@ -640,10 +653,12 @@ def _index_hands(db, room, progress, sessions, *, hands=None, audit=None, stats=
     )
 
 
-def rank_critiques(index, street, selected):
+def rank_critiques(index, street, selected, *, judge=False):
     """Rotate rule families, with a documented benchmark first in each round."""
     groups = {}
     for item in index.critiques:
+        if (item.node == "distilled-sol-a2") != judge:
+            continue
         if (street == "All streets" or item.street == street) and (
             selected is None or item.hand in selected
         ):
@@ -929,4 +944,5 @@ def _read_queue(db, room, limit, street, scope, day, guide_index, selection):
         study,
         critiques,
         day=day,
+        judgments=rank_critiques(guide_index, street, selected, judge=True),
     )

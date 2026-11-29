@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import pairwise
 
-from .bet_sizing import MATCH_LABELS, bet_size_key
+from .bet_sizing import MATCH_LABELS, action_fraction, bet_size_key
 from .engine import METRICS
 from .importers import STREETS
 
@@ -288,33 +288,43 @@ def settlements(h):
     return {name: value / h.bb for name, value in settled_chips(h).items()}
 
 
-def settled_chips(h):
+def chip_check(h):
     """Require conservation after attributable returns and declared fees."""
     spent = h.spent.copy()
     awards = h.awards
-    if not awards or not set(awards) <= set(spent):
-        return {}
+    if not awards:
+        return {}, "No payout recorded", sum(spent.values())
+    if not set(awards) <= set(spent):
+        return {}, "Unknown payout seat", sum(spent.values())
     if any(value > 0 and name not in h.survivors for name, value in awards.items()):
-        return {}
+        return {}, "Payout to folded player", sum(spent.values())
     if h.room == "CoinPoker" and h.reported_pot is None:
-        return {}
+        return {}, "Missing reported pot", sum(spent.values())
     if h.room == "iPoker":
+        if set(h.reported_bets) != set(spent):
+            return {}, "Missing player bet fields", sum(spent.values())
         if h.reported_bets != spent:
-            return {}
+            return {}, "Player bets disagree with ledger", sum(spent.values())
         ordered = sorted(h.final_commits.items(), key=lambda x: -x[1])
         if len(ordered) >= 1:
             n, v = ordered[0]
             second = ordered[1][1] if len(ordered) > 1 else 0
             if v > second:
                 if n not in h.survivors:
-                    return {}
+                    return {}, "Unattributable uncalled bet", sum(spent.values())
                 spent[n] -= v - second
     gross = sum(spent.values())
     if h.reported_pot is not None and gross != h.reported_pot:
-        return {}
+        return {}, "Reported pot disagrees with ledger", gross
     if sum(awards.values()) + h.fees != gross:
-        return {}
-    return {n: awards.get(n, 0) - v for n, v in spent.items()}
+        if h.room == "iPoker" and not h.rake_recorded and sum(awards.values()) < gross:
+            return {}, "Missing rake field and unpaid balance", gross
+        return {}, "Awards and fees disagree with pot", gross
+    return {n: awards.get(n, 0) - v for n, v in spent.items()}, "", gross
+
+
+def settled_chips(h):
+    return chip_check(h)[0]
 
 
 def observations(h, decisions, events):
@@ -364,9 +374,9 @@ def observations(h, decisions, events):
             flags = {k: e.action == METRICS[k].success for k in by_event[street, e.idx]}
             opponents = [n for n in e.live if n != e.player]
             opp = opponents[0] if len(opponents) == 1 else ""
-            chosen = e.amount / e.pot if e.action == "bet" and e.pot else None
+            chosen = action_fraction(e) if e.action in {"bet","raise"} and e.pot else None
             faced = (
-                bet_by.amount / bet_by.pot if e.owed and bet_by and bet_by.pot else None
+                action_fraction(bet_by) if e.owed and bet_by and bet_by.pot else None
             )
             if street == "Preflop":
                 if aggression:
@@ -412,7 +422,7 @@ def observations(h, decisions, events):
                 flags[k + "_AGG"] = e.action in {"bet", "raise"}
                 if not e.owed and e.action in {"check", "bet"}:
                     flags[k + "_BET"] = e.action == "bet"
-                if chosen is not None:
+                if e.action == "bet" and chosen is not None:
                     flags[k + "_SIZE"] = True
                 if (
                     j == 2

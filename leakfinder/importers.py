@@ -126,6 +126,7 @@ class Hand:
     awards: dict = field(default_factory=dict)
     reported_bets: dict = field(default_factory=dict)
     fees: int = 0
+    rake_recorded: bool = False
     reported_pot: int | None = None
     ipoker_session: tuple[str, str] = ("", "")
     ipoker_hero_dealt: bool = False
@@ -470,6 +471,7 @@ def ipoker(raw, fragment=False):
         if p.get("win") is not None:
             h.awards[name] = amount(p.get("win"))
         if p.get("rakeamount") is not None:
+            h.rake_recorded = True
             h.fees += amount(p.get("rakeamount"))
         if p.get("dealer") == "1":
             if h.button != -1:

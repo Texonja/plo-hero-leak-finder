@@ -32,7 +32,7 @@ def update(db, unpack, room, stake, start, end, alias, all_flops):
         tuple(row)
         for row in db.execute("SELECT room,name FROM aliases ORDER BY room,name")
     ]
-    key = json.dumps((names, room, stake, start, end, alias, all_flops))
+    key = json.dumps(("exclude curated demo", names, room, stake, start, end, alias, all_flops))
     present = db.execute("SELECT filters FROM luck_view_v1 WHERE id=1").fetchone()
     if present is None or present[0] != key:
         db.execute("DELETE FROM luck_roster_v1")
@@ -52,6 +52,8 @@ def update(db, unpack, room, stake, start, end, alias, all_flops):
         SELECT h.id, CASE WHEN count(a.name)=0 OR (?<>'' AND sum(a.name=?)=0) THEN ?
              WHEN count(a.name)>1 THEN 'Multiple Hero aliases seated'
              WHEN h.hint<>'' AND h.hint<>min(a.name) THEN 'Different dealt Hero'
+             WHEN h.id IN (SELECT o.hand FROM imports i JOIN origins o ON o.source=i.id
+                 WHERE i.digest IN (?,?)) THEN 'Selected teaching examples'
              ELSE l.reason END, l.data
         FROM luck_dirty_v1 d CROSS JOIN luck_hand_v1 l ON l.hand=d.hand
         JOIN hands h ON h.id=l.hand JOIN facts f ON f.hand=h.id
@@ -62,6 +64,8 @@ def update(db, unpack, room, stake, start, end, alias, all_flops):
             alias,
             alias,
             OUTSIDE,
+            "73b6d0ef66823f2a169797079644894472e3ead43cf56c4069617c3464f49992",
+            "7559fd13658b849adc5d0412d58e6e1634e6b0994984fb0c311a8647a3670b82",
             room,
             room,
             start,

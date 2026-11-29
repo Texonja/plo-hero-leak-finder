@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 
-from .analysis import wilson
 from .early_range import early_ranges
 from .early_sizing import CHECK_MARGIN, historical_estimate, supported_sizing
 from .opponent_history import (
@@ -94,12 +93,9 @@ def _sizing_history(snap, point, baseline, responses_by_size):
         folds, calls, raises = responses(sample)
         n = folds + calls + raises
         if group not in reported_groups:
-            counts = f"{n}/{sample.broader} past opportunities · {sample.days} dates · fold {folds} · call {calls} · raise {raises}"
-            interval = ""
-            if n:
-                lo, hi = wilson(folds / n, n)
-                interval = f" · fold interval {lo:.0%}–{hi:.0%}"
-            lines.append(f"Size group {group} · {counts}{interval}.")
+            lines.append(
+                f"{group} · {n} similar spots · {folds} folds, {calls} calls and {raises} raises."
+            )
             reported_groups.add(group)
         if not n:
             continue
@@ -109,7 +105,7 @@ def _sizing_history(snap, point, baseline, responses_by_size):
         estimate = historical_estimate(
             snap.pot, size, point.equity * snap.pot, equity, sample
         )
-        result = "meets the sample threshold" if sample.ready else "exploratory sample"
+        result = "enough hands to compare" if sample.ready else "too few hands to rely on"
         lines.append(
             f"  {size / snap.pot:.0%} pot · {result} · vs check {estimate.gain / snap.bb:+.2f} BB"
             f" · model range {estimate.low / snap.bb:+.2f} to {estimate.high / snap.bb:+.2f} BB."
@@ -262,24 +258,19 @@ def _early_review(snap, hero, opponent, history):
     for stage in timeline:
         board = " ".join(stage.board) or "before the flop"
         lines.append(f"{stage.street} · {board} · {stage.legal_total:,} legal holdings")
-        for i, step in enumerate(stage.steps):
+        for step in stage.steps:
             group = " · ".join(
                 f"{label} {share:.0%}"
                 for label, share in step.classes
                 if share >= 0.005
             )
             lines.append(
-                f"  {step.action} · effective sample {step.effective_n:.0f} · {group}"
+                f"  {step.action} · {group}"
             )
             if step.equity is not None:
                 decision = choice(step)[0] if stage.street == snap.street else ""
-                change = (
-                    f" ({(step.equity - stage.steps[i - 1].equity) * 100:+.1f} pp)"
-                    if i
-                    else ""
-                )
                 lines.append(
-                    f"    Showdown equity {step.equity:.1%}{change} · share of draws {step.draws:.0%}"
+                    f"    Showdown equity {step.equity:.1%} · draws {step.draws:.0%}"
                     + (
                         f" · model choice at the current pot and price {decision}"
                         if decision
@@ -309,8 +300,7 @@ def _early_review(snap, hero, opponent, history):
             lines.append(
                 f"Action weight {intensity:g}× · {start.equity:.1%} before this street's observed actions → {end.equity:.1%} after · {pick}"
             )
-        margin = (current.steps[-1].equity - price) * 100
-        lines.append(f"Base scenario relative to the call threshold · {margin:+.1f} pp")
+        lines.append(f"Against the main range, you have {current.steps[-1].equity:.1%} equity and need {price:.1%} to call.")
     elif fit_bet:
         for name, calling in RESPONSE_SCENARIOS:
             pick, ev = choice(current.steps[-1], calling)
@@ -375,8 +365,8 @@ def _early_review(snap, hero, opponent, history):
             f"Changing the recommendation requires at least {MIN_CASES} comparable responses per size group across {MIN_DATES} dates. "
             "The comparison matches stakes and antes, preflop role and raise count, position, board texture, stack depth and prior action. "
             "A fold wins the pot. A call goes to showdown against a modeled calling range. A raise costs Hero the bet in this bet/fold scenario. "
-            "The range combines Wilson intervals for folding and raising after continuing with three assumptions about the calling range. Actions from the same session can be correlated. "
-            "Sizes in the same history group share response counts. Each scenario uses its own bet amount."
+            "The estimate allows for different ways the opponent might fold, call or raise. "
+            "Similar bet sizes use the same past hands."
         )
     links = tuple(
         sorted(
@@ -431,7 +421,7 @@ def _river_pivot(snap, stage, history):
         river_price_note(snap, history),
         (
             f"Modeled betting range: Hero beats {stage.weaker:.1%}, ties {stage.tied:.1%} and loses to {stage.stronger:.1%}. "
-            f"Equity {equity:.1%}, {abs(equity - price) * 100:.1f} percentage points {'above' if equity >= price else 'below'} the call price."
+            f"You have {equity:.1%} equity and need {price:.1%} to call."
         ),
     ]
     needed = price * (stage.stronger + stage.tied) - stage.tied / 2
@@ -524,14 +514,16 @@ def build_range_review(snap, hero, opponent, history):
             )
         if n:
             lines.append(
-                f"Cards shown {known}/{n}. Hidden or incomplete {n - known}/{n}. Showed high card or a board-only pair {air}/{known if known else '—'}."
+                f"Out of {n} bets, {known} had cards shown and {n - known} did not. "
+                f"In {air} of the hands shown, the opponent had high card or a board pair only."
             )
             lines.append(
                 f"The share of these weak hands in the sample could be {air_range[0]:.1%}–{air_range[1]:.1%} , depending on the hidden cards. Overall bluff frequency and intent remain uncertain."
             )
             if river_holdings(snap.hero_cards, snap.board).weaker:
                 lines.append(
-                    f"Earlier hand categories and sampling uncertainty give a range of {win_range[0]:.1%}–{win_range[1]:.1%} for this comparison. The call price is {heads_up_price(snap):.1%} before rake."
+                    f"Past hands put your estimated equity between {win_range[0]:.1%} and {win_range[1]:.1%}. "
+                    f"You need {heads_up_price(snap):.1%} before rake."
                 )
             else:
                 lines.append("Hero cannot win outright on this board. Earlier hand categories cannot identify how often this bet ties.")
@@ -555,10 +547,9 @@ def build_range_review(snap, hero, opponent, history):
             sample = history.sample(snap, size)
             f, c, r = responses(sample)
             n = f + c + r
-            lo, hi = wilson(f / n, n) if n else (0.0, 1.0)
-            fold_interval = f" · Wilson {lo:.1%}–{hi:.1%}" if n else ""
             lines.append(
-                f"Size group {group}{' · all-in' if all_in else ''} · {n}/{sample.broader} past opportunities in this group · fold {f}, call {c}, raise {r}{fold_interval}."
+                f"{group}{' · all-in' if all_in else ''} · {n} similar spots · "
+                f"{f} folds, {c} calls and {r} raises."
             )
             matched.update(((row.hand, row.ref), row) for row in sample.comparable)
             broader = sample.previous
@@ -568,14 +559,15 @@ def build_range_review(snap, hero, opponent, history):
     )[:12]:
         sources.setdefault((row.hand, row.ref), row)
     lines.append(
-        "The comparison matches network, stakes, antes, preflop role, position, turn action, board rank and suit patterns, stack-to-pot group, all-in status and effective size group. The guide requires at least 30 comparable decisions across three dates and a gap of at least 3 percentage points between the call price and the interval. It uses only completed earlier hands or sessions. The comparison assumes behavior carries over. Hand categories that are impossible on the current board remain uncertain."
+        "The guide uses earlier hands with similar stakes, action, board, stacks and sizing. "
+        "It only changes its advice when it has enough similar hands and they tilt the decision clearly."
     )
     lines.extend(("", "MODELED RANGE FROM PREFLOP TO RIVER", stages.summary))
     for stage in stages.stages:
         actions = " · ".join(stage.actions) or "no recorded action"
         lines.append(f"{stage.street} · {actions}")
         lines.append(
-            f"  On the final board · weaker {stage.weaker:.1%} · tie {stage.tied:.1%} · stronger {stage.stronger:.1%} · effective sample {stage.effective_n:.0f}"
+            f"  On the final board · weaker {stage.weaker:.1%} · tie {stage.tied:.1%} · stronger {stage.stronger:.1%}"
         )
         classes = " · ".join(
             f"{name} {weight:.0%}"

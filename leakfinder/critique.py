@@ -29,6 +29,8 @@ def stack_context(snap):
 
 
 def evidence_label(rule):
+    if rule == "distilled-sol-a2":
+        return "Decision judge"
     if rule == "fold_free_check":
         return "Recorded free check option"
     if rule == "sb_fold_reference":
@@ -39,7 +41,17 @@ def evidence_label(rule):
         return "Range-dependent equity bound"
     if rule in {"river_flat_value", "river_check_back_value", "river_fold_near_nuts"}:
         return "River value review"
-    return "Conditional critique"
+    if rule.startswith(("preflop_", "threebet_", "rfi_")) or rule in {
+        "aa_closing_squeeze", "low_blind_backraise"
+    }:
+        return "Preflop critique"
+    if rule.startswith(("flop_", "flop-")):
+        return "Flop critique"
+    if rule.startswith(("turn_", "turn-")):
+        return "Turn critique"
+    if rule.startswith(("river_", "river-")):
+        return "River critique"
+    return None
 
 
 def critique_for(snap, event, advice, *, study=True):

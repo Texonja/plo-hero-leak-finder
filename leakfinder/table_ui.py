@@ -10,6 +10,8 @@ from tkinter import messagebox, ttk
 from tkinter.font import Font
 from tkinter.scrolledtext import ScrolledText
 
+from .distill_explanation import judge_spans
+from .distill_runtime import distilled_critique
 from .critique import action_critique, stack_context
 from .engine import replay
 from .flop_critique import flop_cbet_note
@@ -264,6 +266,7 @@ class TableDialog:
             font=("Segoe UI", 10, "bold"),
         )
         self.timeline.tag_configure("amount", foreground=MUTED)
+        self.timeline.tag_configure("judge_bold", foreground=INK, font=("Segoe UI", 9, "bold"))
         self.outcome_panel = tk.Frame(self.win, bg=PAPER, padx=12, pady=5)
         self.outcome_panel.grid(row=2, column=0, sticky="ew", padx=14, pady=(5, 0))
         self.outcome_panel.grid_remove()
@@ -329,6 +332,7 @@ class TableDialog:
         )
         self.reveal.pack(side="left", padx=(4, 0))
         self.revealed = False
+        self.played_event = None
         self.result = None
         self._refresh()
 
@@ -668,9 +672,10 @@ class TableDialog:
         suggestion = advice_at(snap) if self.actor == self.profile else None
         if eligible and suggestion and river_opponent(snap):
             suggestion = apply_history(snap, suggestion, self._opponent_history(snap))
+        played = self.played_event if self.revealed else None
         critique = None
-        if self.revealed and self.actor == self.profile:
-            critique = action_critique(snap, self.played_event, suggestion)
+        if played is not None and self.actor == self.profile:
+            critique = action_critique(snap, played, suggestion)
             if critique:
                 add("\nACTION CRITIQUE · " + critique.title + "\n", "street")
                 add(
@@ -683,8 +688,22 @@ class TableDialog:
                     ))) + "\n",
                     "amount",
                 )
+        if played is not None and self.actor == self.profile:
+            learned = distilled_critique(played, snap)
+            if learned:
+                add("\n" + learned.title + "\n", "street")
+                for text, bold in judge_spans(learned.judge_rows):
+                    add(text, "judge_bold" if bold else "amount")
+                add("\n", "amount")
         reference = sb_reference(snap) if self.actor == self.profile else None
-        if reference is not None and (self.study or (suggestion and suggestion.difference(self.played_event.action, self.played_event.amount))):
+        if reference is not None and (
+            self.study
+            or (
+                played is not None
+                and suggestion
+                and suggestion.difference(played.action, played.amount)
+            )
+        ):
             weight, depth = reference
             add("\nSOLVER REFERENCE · FIRST IN FROM SB\n", "street")
             add(f"Fold {weight:.1%} · continue {1 - weight:.1%}\n", "active")
@@ -709,8 +728,12 @@ class TableDialog:
                 add("\nFACING A FLOP C-BET\n", "street")
                 add(price_note + "\n", "amount")
         if suggestion and suggestion.why and not critique and (
-            self.study or (suggestion.can_compare(snap)
-                           and suggestion.difference(self.played_event.action, self.played_event.amount))
+            self.study
+            or (
+                played is not None
+                and suggestion.can_compare(snap)
+                and suggestion.difference(played.action, played.amount)
+            )
         ):
             add("\nGUIDE · " + suggestion.title.upper() + "\n", "street")
             add(

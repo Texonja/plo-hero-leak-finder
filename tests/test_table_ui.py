@@ -11,8 +11,12 @@ from tkinter.scrolledtext import ScrolledText
 from unittest.mock import patch
 
 from leakfinder.demo import load_demo
+from leakfinder.home import HandReview
+from leakfinder.mistakes import load_index
+from leakfinder.review_queue import build_queue, guide_revision
 from leakfinder.storage import connect, import_file, initialize, set_profile
 from leakfinder.table_ui import open_table
+from leakfinder.ui import Workspace
 from tests.test_engine import FIX, original
 
 
@@ -23,6 +27,123 @@ def descendants(widget):
 
 
 class TableUITests(unittest.TestCase):
+    def assert_replay_notes(self, item, heading, *, study=False, dialog=None):
+        if dialog is None:
+            dialog = open_table(
+                self.root, self.path, item.hand, item.ref, item.hero, study=study
+            )
+        self.assertIsNotNone(dialog)
+        self.addCleanup(dialog.close)
+        callback_errors = []
+
+        def capture_error(_exception, error, _traceback):
+            callback_errors.append(error)
+
+        def timeline():
+            return dialog.timeline.get("1.0", "end-1c")
+
+        with patch.object(self.root, "report_callback_exception", capture_error):
+            self.root.update()
+            before = timeline()
+            self.assertFalse(dialog.revealed)
+            self.assertIsNone(dialog.played_event)
+            self.assertNotIn("Played:", before)
+            self.assertNotIn("HAND OUTCOME", before)
+            if study:
+                self.assertIn(heading, before)
+            else:
+                self.assertNotIn(heading, before)
+            dialog.reveal.invoke()
+            self.assertEqual(callback_errors, [])
+            self.assertTrue(dialog.revealed)
+            self.assertIn(f"Played: {dialog.played_event.action}", timeline())
+            self.assertIn("HAND OUTCOME", timeline())
+            self.assertIn(heading, timeline())
+            dialog.reveal.invoke()
+            self.assertEqual(callback_errors, [])
+            self.assertFalse(dialog.revealed)
+            self.assertEqual(timeline(), before)
+        dialog.close()
+
+    def test_replay_notes_for_demo_critique_judge_and_study_cards(self):
+        with closing(connect(self.path)) as db:
+            load_demo(db)
+            queue = build_queue(db, scope="All hands")
+        for rows, heading in (
+            (queue.critiques, "ACTION CRITIQUE"),
+            (queue.judgments, "LIKELY MISTAKE · DECISION JUDGE"),
+        ):
+            self.assertTrue(rows)
+            for item in rows:
+                with self.subTest(heading=heading, hand=item.number, ref=item.ref):
+                    self.assert_replay_notes(item, heading)
+        study = next(
+            item for item in queue.study
+            if (item.number, item.ref) == ("9000011999", "Action 20")
+        )
+        self.assert_replay_notes(study, "GUIDE ·", study=True)
+
+    def test_replay_notes_for_sb_solver_reference_and_ordinary_guide_cards(self):
+        # Same six-handed deal, with the recorded player folding from SB or UTG.
+        sb_hand = """CoinPoker Hand #9900000001: PLO 4 (₮0.50/₮1.00) 2026/01/01 12:00:00 CET
+Table 'Replay test' 6-max Seat #1 is the button
+Seat 1: BTN (₮100 in chips)
+Seat 2: Hero (₮100 in chips)
+Seat 3: BB (₮100 in chips)
+Seat 4: UTG (₮100 in chips)
+Seat 5: HJ (₮100 in chips)
+Seat 6: CO (₮100 in chips)
+Hero: posts small blind ₮0.50
+BB: posts big blind ₮1.00
+*** HOLE CARDS ***
+Dealt to Hero [As Ks Ah Kh]
+UTG: folds
+HJ: folds
+CO: folds
+BTN: folds
+Hero: folds
+BB: RETURN ₮0.50
+*** SHOWDOWN ***
+BB collected ₮1.00 from pot
+*** SUMMARY ***
+Total pot ₮1.00 | Rake ₮0
+Hand was run once
+"""
+        utg_hand = sb_hand.replace("9900000001", "9900000002")
+        utg_hand = utg_hand.replace("Hero", "SB").replace("UTG", "Hero")
+        utg_hand = utg_hand.replace("Dealt to SB", "Dealt to Hero")
+        source = Path(self.tmp.name) / "first-in.txt"
+        source.write_text(sb_hand + "\n" + utg_hand, encoding="utf-8")
+        with closing(connect(self.path)) as db:
+            self.assertEqual(import_file(db, source), {"new hands": 2})
+            queue = build_queue(db, room="CoinPoker", scope="All hands")
+            index = load_index(db, guide_revision(Workspace.library_key(db)))
+        items = {item.number: item for item in queue.guide_items}
+        for number, title, heading in (
+            ("9900000001", "SB first-in solver reference", "SOLVER REFERENCE · FIRST IN FROM SB"),
+            ("9900000002", "First in", "GUIDE · FIRST IN"),
+        ):
+            with self.subTest(card=title):
+                item = items[number]
+                self.assertIn(title, item.title)
+                self.assert_replay_notes(item, heading)
+        self.assert_replay_notes(
+            items["9900000001"], "SOLVER REFERENCE · FIRST IN FROM SB", study=True
+        )
+        sb_flag = next(f for f in index.flags if f.item.node == "sb_fold_reference")
+        opened = []
+        review = HandReview(self.root, lambda item: opened.append(
+            open_table(self.root, self.path, item.hand, item.ref, item.hero)
+        ))
+        self.addCleanup(review.destroy)
+        review.paint((sb_flag,), 2, "")
+        next(widget for widget in descendants(review.rows)
+             if isinstance(widget, ttk.Button) and "Open table" in widget.cget("text")).invoke()
+        dialog, = opened
+        self.assert_replay_notes(
+            sb_flag.item, "SOLVER REFERENCE · FIRST IN FROM SB", dialog=dialog
+        )
+
     def wait_for_playback(self, dialog):
         finished = tk.BooleanVar(master=self.root)
         deadline = self.root.after(4500, finished.set, True)

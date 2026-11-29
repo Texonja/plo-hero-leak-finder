@@ -696,6 +696,8 @@ class ExplorerWindow:
         ]
         if not groups:
             notes.append("No eligible decisions in this view.")
+        if dim in ("Faced sizing", "Chosen sizing"):
+            notes.append("Bet sizes use the pot before the bet. Raises use the increment above calling as a share of the full pot-limit raise.")
         if dim == "Hand class":
             notes.append(f"Known starting cards {known:,}/{total:,}. Tags overlap.")
         if dim in ("Trends", "Session"):

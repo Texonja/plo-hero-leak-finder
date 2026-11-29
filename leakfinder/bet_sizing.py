@@ -11,5 +11,20 @@ LABELS = ("≤40% pot", ">40–62.5% pot", ">62.5–87.5% pot", ">87.5–101% po
 MATCH_LABELS = {f"bet-{i}": label for i, label in enumerate(LABELS)}
 
 
+def facing_label(key):
+    if key.startswith("raise-"):
+        band = MATCH_LABELS.get(key.replace("raise-", "bet-"))
+        if band:
+            return "Raise " + band.replace("% pot", "% of pot raise")
+    return MATCH_LABELS.get(key, key)
+
+
+def action_fraction(event):
+    """Raise increment above the call divided by the pot after the call."""
+    if event.action == "raise":
+        return (event.amount - event.owed) / (event.pot + event.owed)
+    return event.amount / event.pot
+
+
 def bet_size_key(fraction):
     return f"bet-{bisect_left(UPPER_FRACTIONS, fraction)}"

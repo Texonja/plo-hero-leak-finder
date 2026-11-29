@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .bet_sizing import bet_size_key
+from .bet_sizing import action_fraction, bet_size_key
 from .importers import STREETS, Excluded
 from .vendor.nodes import postflop
 from .vendor.primitives import board_bucket
@@ -308,10 +308,9 @@ def replay(h, *, metrics=True):
         if action in {"bet", "raise"}:
             last_size = max(last_size, new - price)
             price = new
-            if street == "Preflop":
-                faced = f"open-{band(new / h.bb, (2.25, 3, 4))}"
-            else:
-                faced = bet_size_key(delta / e.pot)
+            faced = bet_size_key(action_fraction(e))
+            if action == 'raise':
+                faced = faced.replace('bet-', 'raise-')
             pending = [
                 n for n in after(name) if n != name and n in live and stacks[n] > 0
             ]
