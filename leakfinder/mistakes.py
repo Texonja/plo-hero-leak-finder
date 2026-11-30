@@ -5,6 +5,7 @@ import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import cached_property
 
 from .distill_explanation import judge_rows, judge_spans, played
 from .distill_facts import project
@@ -56,6 +57,11 @@ class Flag:
     month: str
     session: str
 
+    @property
+    def action_number(self):
+        # CoinPoker line numbers and iPoker action numbers increase throughout a hand.
+        return int(self.item.ref.rsplit(" ", 1)[-1])
+
 
 @dataclass(frozen=True)
 class Recurring:
@@ -93,6 +99,15 @@ class MistakeIndex:
     imported: dict
     card_format: int = CARD_FORMAT
 
+    @cached_property
+    def first_flags(self):
+        first = {}
+        for flag in self.flags:
+            previous = first.get(flag.item.hand)
+            if previous is None or flag.action_number < previous.action_number:
+                first[flag.item.hand] = flag
+        return tuple(flag for flag in self.flags if first[flag.item.hand] is flag)
+
     def room_months(self, room):
         counts = Counter()
         for key, values in self.months.items():
@@ -102,12 +117,12 @@ class MistakeIndex:
 
     def monthly(self, room):
         counts = self.room_months(room)
-        flags = Counter(f.month for f in self.flags if room in ("Both", f.item.room))
+        flags = Counter(f.month for f in self.first_flags if room in ("Both", f.item.room))
         return [(month, counts[month], 100 * flags[month] / counts[month])
                 for month in sorted(counts, reverse=True)]
 
     def select(self, room, scope, street):
-        flags = (f for f in self.flags if room in ("Both", f.item.room))
+        flags = (f for f in self.first_flags if room in ("Both", f.item.room))
         if scope == "All hands":
             hands = sum(n for r, n in self.played.items() if room in ("Both", r))
         elif scope in SCOPES:

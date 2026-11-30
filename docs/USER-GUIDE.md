@@ -14,10 +14,10 @@ and why.
 
 ## Hand review
 
-- **Mistakes** shows flagged decisions, biggest first. The amount in play is
-  the pot plus any chips you put in on that decision. If the app has a
-  specific alternative, the card shows it. A model flag on its own says
-  **Likely mistake**.
+- **Mistakes** shows the first flagged decision in each hand, biggest first.
+  The amount in play is the pot plus any chips you put in on that decision.
+  If the app has a specific alternative, the card shows it. A model flag on
+  its own says **Likely mistake**.
 - **Recurring leaks** groups the same type of mistake once it occurs at least
   10 times across 3 sessions. Pick a group to see its biggest examples.
 - Use **Hands** to choose the last session, the session before that, the last
@@ -32,8 +32,8 @@ original local record.
 
 ## Reports
 
-- **Mistakes by month** shows hands played and flags per 100 hands. One hand
-  can contain more than one flagged decision.
+- **Mistakes by month** shows hands played and mistakes per 100 hands. Each
+  hand counts at most once, for its first flagged decision.
 - **Top leaks** shows clear losses compared with the pool, in BB per 100
   hands. Double-click a spot to open its hands. The hands you play into a
   spot also affect its results.

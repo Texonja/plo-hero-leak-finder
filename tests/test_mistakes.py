@@ -28,18 +28,47 @@ class MistakeTests(unittest.TestCase):
         self.assertEqual(entry.name, group)
         self.assertEqual([f.bb for f in entry.flags], list(range(9, -1, -1)))
 
+    def test_mistakes_keeps_the_first_flag_from_either_source_and_sorts_by_its_bb(self):
+        row = ReviewItem(1, "CoinPoker", "1", "Hero", "distilled-sol-a2",
+                         "Preflop", "Line 9", "call", "Likely mistake", "", "", "Critique")
+        first = Flag(row, "Preflop call", 4, "2026-01", "session")
+        river = replace(first, item=replace(row, street="River", ref="Line 32",
+                                            node="river_call_large_raise", suggested="Fold"), bb=95)
+        turn = replace(first, item=replace(row, hand=2, number="2", street="Turn", ref="Line 23"), bb=25)
+        index = MistakeIndex((river, turn, first), {}, {}, {"CoinPoker": 2}, {})
+        self.assertEqual(index.select("Both", "All hands", "All streets"), ((turn, first), 2))
+        self.assertEqual(index.select("Both", "All hands", "Turn"), ((turn,), 2))
+        self.assertEqual(index.select("Both", "All hands", "River"), ((), 2))
+
     def test_monthly_rate_counts_flags_once_and_includes_months_without_flags(self):
-        row = ReviewItem(1, "iPoker", "1", "Hero", "distilled-sol-a2",
-                         "Flop", "Action 1", "call", "Likely mistake", "", "", "Critique")
-        first = Flag(row, "Flop call", 10, "2026-01", "2026-01-01 20:00:00 · iPoker")
-        second = replace(first, item=replace(row, ref="Action 2"), bb=6)
+        row = ReviewItem(1, "iPoker", "1", "Hero", "weak_flop_call",
+                         "Flop", "Action 9", "call", "Weak flop call", "", "", "Critique", suggested="Fold")
+        first = Flag(row, "Flop call", 6, "2026-01", "2026-01-01 20:00:00 · iPoker")
+        second = replace(first, item=replace(row, ref="Action 12", node="distilled-sol-a2", suggested=""), bb=10)
         index = MistakeIndex(
-            (first, second), {"iPoker": {first.session: 40}}, {"iPoker": {"2026-01": 40, "2026-02": 60}},
+            (second, first), {"iPoker": {first.session: 40}}, {"iPoker": {"2026-01": 40, "2026-02": 60}},
             {"iPoker": 100}, {"iPoker": 100},
         )
-        self.assertEqual(index.monthly("Both"), [("2026-02", 60, 0), ("2026-01", 40, 5)])
+        self.assertEqual(index.monthly("Both"), [("2026-02", 60, 0), ("2026-01", 40, 2.5)])
         self.assertEqual(index.select("Both", "Previous session", "All streets"), ((), 0))
-        self.assertEqual(index.select("Both", "2026-01", "All streets"), ((first, second), 40))
+        self.assertEqual(index.select("Both", "2026-01", "All streets"), ((first,), 40))
+
+    def test_recurring_and_monthly_count_the_same_first_flags_as_mistakes(self):
+        row = ReviewItem(1, "iPoker", "1", "Hero", "distilled-sol-a2",
+                         "Preflop", "Action 4", "call", "Likely mistake", "", "", "Critique")
+        first = tuple(Flag(replace(row, hand=i, number=str(i)), "Preflop call", i, "2026-01", f"session-{i % 3}")
+                      for i in range(10, 0, -1))
+        later = tuple(replace(f, item=replace(f.item, street="River", ref="Action 19"),
+                              group="River call", bb=f.bb + 100) for f in first)
+        sessions = {"iPoker": {"session-0": 12, "session-1": 15, "session-2": 13}}
+        index = MistakeIndex(later + first, sessions, {"iPoker": {"2026-01": 40}}, {"iPoker": 40}, {})
+
+        cards, hands = index.select("Both", "Last 5 sessions", "All streets")
+        group, = recurring(cards)
+        self.assertEqual(group.name, "Preflop call")
+        self.assertEqual(group.flags, cards)
+        self.assertEqual(cards, first)
+        self.assertEqual(index.monthly("Both"), [("2026-01", hands, 100 * len(cards) / hands)])
 
     def test_style_report_shows_only_clear_differences_in_plain_english(self):
         clear = SimpleNamespace(node="OPEN", status="Supported", gap=-.054,

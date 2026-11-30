@@ -2,11 +2,11 @@
 
 Offline PLO4 hand review for CoinPoker and iPoker. Your hands stay on your computer.
 
-**0.3.25 beta** · Windows x64 ZIP
+**0.3.26 beta** · Windows x64 ZIP
 
 ## Review your play
 
-- **Mistakes** puts the biggest decisions first and shows a different play when there is a specific alternative.
+- **Mistakes** keeps the first flagged decision in each hand and sorts those decisions by the amount in play. A card shows a different play when there is a specific alternative.
 - **Recurring leaks** brings together mistakes in the same spot across several sessions. Pick a group to replay its biggest examples.
 - **Mistakes by month** shows hands played and mistakes per 100 hands. **Top leaks** shows spots where you lose the most compared with the pool.
 - **Your style vs the pool** shows where you play differently. **Luck and variance** compares the cards you got with the odds.
