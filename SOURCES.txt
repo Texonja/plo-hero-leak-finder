@@ -28,7 +28,7 @@ the cited MIT component. Sample derivation details are in demo/README.txt.
 Preflop reference
 
 Small-blind first-in fold frequencies are derived from the PokerData PLO4
-six-max 100 BB sample (5% rake, capped at 1 BB).
+six-max 100 BB sample, kept for source verification.
 https://pokerdata.io/samples/plo6-6max-100bb-sample.zip
 
 Windows runtime

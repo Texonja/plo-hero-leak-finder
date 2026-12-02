@@ -9,6 +9,7 @@ from .distill_features import ACTIONS, FEATURE_VERSION, features
 from .distill_inference import evaluate
 from .critique import Critique
 from .distill_facts import project
+from .vendor.common import RANK_VALUE
 
 
 RULE = "distilled-sol-a2"
@@ -74,5 +75,13 @@ def distilled_critique(event, snap):
         return None
     model = load()
     return model.check(event, snap) if model is not None else None
+
+
+def hide_cheap_entry(position, cards):
+    """Suppress display of model flags for selected limps and single-raised calls."""
+    ranks = {RANK_VALUE[card[0]] for card in cards}
+    if 14 in ranks:
+        ranks.add(1)
+    return position == "BTN" or any(rank + 1 in ranks and rank + 2 in ranks for rank in ranks)
 
 

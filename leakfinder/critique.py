@@ -33,8 +33,6 @@ def evidence_label(rule):
         return "Decision judge"
     if rule == "fold_free_check":
         return "Recorded free check option"
-    if rule == "sb_fold_reference":
-        return "Solver reference"
     if rule == "turn-fold-guaranteed-share":
         return "Guaranteed showdown share"
     if rule in {"flop-cbet-stackoff-bound", "turn-closing-call-value-bound"}:
@@ -75,9 +73,7 @@ def critique_for(snap, event, advice, *, study=True):
     if snap.street == "Preflop":
         from .preflop_critique import review_preflop
         from .preflop_spots import review_common
-        from .sb_reference import compare_sb
-
-        existing = compare_sb(snap, event) or review_preflop(snap, event, advice)
+        existing = review_preflop(snap, event, advice)
         if existing:
             return existing
         if (
@@ -107,7 +103,7 @@ def critique_for(snap, event, advice, *, study=True):
 # establish that Hero should change the recorded action. Those lines remain
 # available for explicit study. New review rules require an affirmative choice.
 _ACTION_RULES = {
-    "fold_free_check", "sb_fold_reference", "aa_closing_squeeze", "low_blind_backraise",
+    "fold_free_check", "aa_closing_squeeze", "low_blind_backraise",
     "preflop_early_weak_entry", "preflop_fold_supported_open", "preflop_checked_supported_limp",
     "preflop_weak_cold_call", "preflop_weak_reraise", "preflop_cold_threebet_exposed",
     "preflop_weak_threebet_defense", "preflop_discounted_bb_fold", "threebet_thin_oop_call",

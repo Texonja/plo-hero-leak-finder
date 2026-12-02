@@ -34,27 +34,36 @@ def suited_groups(cards):
 
 def preflop_hand(cards):
     ranks = Counter(card[0] for card in cards)
-    ranked = sorted(ranks, key=RANK_VALUE.__getitem__, reverse=True)
-    groups = {count: [rank for rank in ranked if ranks[rank] == count] for count in range(1, 5)}
-    multiples = [f"{label} {plural(rank)}" for count, label in ((4, "Four"), (3, "Three"), (2, "Pair of"))
-                 for rank in groups[count]]
-    remaining = ", ".join(RANK_NAMES[rank] for rank in groups[1])
-    if multiples:
-        structure = " and ".join(multiples).replace("and Pair", "and pair")
-        if remaining:
-            structure += " with " + remaining
+    ranked = sorted((card[0] for card in cards), key=RANK_VALUE.__getitem__, reverse=True)
+    paired = [rank for rank, count in ranks.items() if count == 2]
+    values = sorted(RANK_VALUE[rank] for rank in ranks)
+    span = values[-1] - values[0]
+    if len(values) >= 3 and values[-1] == RANK_VALUE["A"]:
+        span = min(span, values[-2] - 1)
+    gaps = span - (len(values) - 1)
+    rundowns = ("rundown", "one-gap rundown", "two-gap rundown")
+    if len(paired) == 2:
+        structure = "double-paired"
+    elif paired:
+        pair_rank = paired[0]
+        structure = f"pair of {plural(pair_rank)}"
+        if pair_rank != "A" and gaps <= 1:
+            structure = f"paired {rundowns[gaps]} ({structure})"
+    elif len(ranks) == 4:
+        structure = rundowns[gaps] if gaps <= 2 else "no pair"
     else:
-        structure = f"No pair ({'-'.join(ranked)})"
-    suited = [group for group in suited_groups(cards).values() if len(group) >= 2]
+        structure = f"four {plural(ranked[0])}" if len(ranks) == 1 else f"three {plural(ranked[1])}"
+    groups = suited_groups(cards)
+    suited = [groups[suit] for suit in "shdc" if len(groups[suit]) >= 2]
     if not suited:
         suit_text = "rainbow"
     else:
         label = {2: "single-suited", 3: "three of one suit", 4: "four of one suit"}[len(suited[0])]
         if len(suited) == 2:
             label = "double-suited"
-        holdings = " / ".join(" ".join(map(card_text, group)) for group in suited)
-        suit_text = f"{label} ({holdings})"
-    parts = [structure, suit_text]
+        suit_names = ", ".join(SUITS[group[0][1]][0] + "s" for group in suited)
+        suit_text = f"{label} ({suit_names})"
+    parts = ["-".join(ranked), structure, suit_text]
     suited_aces = [card_text(group[0]) for group in suited if group[0][0] == "A"]
     if suited_aces:
         parts.append("suited ace" + ("s" if len(suited_aces) > 1 else "") + " " + " and ".join(suited_aces))
@@ -158,8 +167,7 @@ def postflop_hand(facts):
             parts.append("Next card: " + outcomes)
         if post["nuts_now"]:
             parts.append(f"stays the nuts on {next_cards['retain_nuts']} next cards")
-        else:
-            count = next_cards["to_nuts"]
+        elif (count := next_cards["to_nuts"]) > 0:
             parts.append(f"{count} nut {'out' if count == 1 else 'outs'}")
     parts.extend(flush_details(cards, board))
     return parts
@@ -264,4 +272,4 @@ def judge_spans(rows):
             yield "\n", False
         if heading:
             yield heading + "  ", True
-        yield " · ".join(parts), False
+        yield " · ".join(part for part in parts if part != "0 nut outs"), False

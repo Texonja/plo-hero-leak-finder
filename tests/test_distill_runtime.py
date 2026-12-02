@@ -83,19 +83,40 @@ class DistilledRuntimeTest(unittest.TestCase):
         self.assertIsNone(distilled_critique(SimpleNamespace(action="fold"), object()))
 
 
-    def test_preflop_describes_pairs_and_exact_suited_cards(self):
-        self.assertEqual(preflop_hand(["Js", "Jd", "5c", "5h"]),
-                         ["Pair of jacks and pair of fives", "rainbow", "no ace"])
-        self.assertEqual(preflop_hand(["3c", "9d", "9s", "3d"]),
-                         ["Pair of nines and pair of threes", "single-suited (9♦ 3♦)", "no ace"])
-        self.assertEqual(preflop_hand(["Kc", "Ad", "6c", "5d"]),
-                         ["No pair (A-K-6-5)", "double-suited (K♣ 6♣ / A♦ 5♦)", "suited ace A♦"])
-        self.assertEqual(preflop_hand(["3s", "4h", "2c", "6d"])[0], "No pair (6-4-3-2)")
+    def test_preflop_describes_ranks_connectivity_pairs_and_suits(self):
+        for cards, expected in (
+            (["6d", "7c", "9h", "8s"], ["9-8-7-6", "rundown", "rainbow", "no ace"]),
+            (["5d", "7c", "9h", "8h"], ["9-8-7-5", "one-gap rundown", "single-suited (hearts)", "no ace"]),
+            (["5d", "7c", "9h", "6s"], ["9-7-6-5", "one-gap rundown", "rainbow", "no ace"]),
+            (["4d", "7c", "9h", "6s"], ["9-7-6-4", "two-gap rundown", "rainbow", "no ace"]),
+            (["5h", "7s", "5d", "6s"], ["7-6-5-5", "paired rundown (pair of fives)", "single-suited (spades)", "no ace"]),
+            (["3h", "5s", "3d", "4s"], ["5-4-3-3", "paired rundown (pair of threes)", "single-suited (spades)", "no ace"]),
+            (["5h", "8s", "5d", "7s"], ["8-7-5-5", "paired one-gap rundown (pair of fives)", "single-suited (spades)", "no ace"]),
+            (["2c", "4s", "2s", "4c"], ["4-4-2-2", "double-paired", "double-suited (spades, clubs)", "no ace"]),
+            (["Ks", "Kd", "8c", "4h"], ["K-K-8-4", "pair of kings", "rainbow", "no ace"]),
+            (["Js", "Jd", "5c", "5h"], ["J-J-5-5", "double-paired", "rainbow", "no ace"]),
+            (["Kc", "Ad", "6c", "5d"], ["A-K-6-5", "no pair", "double-suited (diamonds, clubs)", "suited ace A♦"]),
+            (["As", "2h", "3c", "4d"], ["A-4-3-2", "rundown", "rainbow"]),
+            (["As", "2h", "2c", "3d"], ["A-3-2-2", "paired rundown (pair of twos)", "rainbow"]),
+            (["As", "Kh", "Qc", "Jd"], ["A-K-Q-J", "rundown", "rainbow"]),
+            (["As", "Kh", "3c", "2d"], ["A-K-3-2", "no pair", "rainbow"]),
+        ):
+            with self.subTest(cards=cards):
+                self.assertEqual(preflop_hand(cards), expected)
+
+    def test_preflop_pair_of_aces_takes_priority_over_rundown(self):
+        for cards, expected in (
+            (["As", "Ah", "3c", "2d"], ["A-A-3-2", "pair of aces", "rainbow"]),
+            (["As", "Ah", "Kc", "Qd"], ["A-A-K-Q", "pair of aces", "rainbow"]),
+            (["As", "Ah", "Ks", "Kh"], ["A-A-K-K", "double-paired", "double-suited (spades, hearts)", "suited aces A♠ and A♥"]),
+        ):
+            with self.subTest(cards=cards):
+                self.assertEqual(preflop_hand(cards), expected)
 
     def test_postflop_draws_have_ranked_outs_and_suited_cards(self):
         for cards, board, expected in (
             (["Kc", "Qc", "Jd", "Th"], ["8c", "8d", "9d"],
-             ("Board pair only (eights)", "Next card: 3 make two pair, 13 make a straight", "0 nut outs")),
+             ("Board pair only (eights)", "Next card: 3 make two pair, 13 make a straight")),
             (["6d", "Ks", "7s", "8d"], ["Ad", "Kh", "Qd"],
              ("Pair of kings", "non-nut diamond flush draw (8♦ 6♦)")),
             (["Kd", "8d", "7s", "6s"], ["Ad", "Qc", "Jd"],
@@ -108,6 +129,7 @@ class DistilledRuntimeTest(unittest.TestCase):
             with self.subTest(cards=cards, board=board):
                 facts = {"cards": cards, "board": board, "postflop_facts": card_facts(cards, board)}
                 parts = postflop_hand(facts)
+                self.assertNotIn("0 nut outs", parts)
                 for label in expected:
                     self.assertIn(label, parts)
 
@@ -293,7 +315,7 @@ class DistilledRuntimeTest(unittest.TestCase):
             body = next(child for child in frame.winfo_children() if isinstance(child, tk.Text))
             body.event_generate("<Configure>", width=body.winfo_width(), height=body.winfo_height())
             expected = "".join(text for text, _ in judge_spans(item.judge_rows))
-            self.assertEqual(body.get("1.0", "end-1c"), expected.replace(" · 0 nut outs", ""))
+            self.assertEqual(body.get("1.0", "end-1c"), expected)
             ranges = body.tag_ranges("judge_bold")
             bold = [body.get(start, end).strip() for start, end in zip(ranges[::2], ranges[1::2], strict=True)]
             self.assertEqual(bold, ["Hand", "Played", "Context"])

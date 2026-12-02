@@ -11,7 +11,7 @@ from tkinter.font import Font
 from tkinter.scrolledtext import ScrolledText
 
 from .distill_explanation import judge_spans
-from .distill_runtime import distilled_critique
+from .distill_runtime import distilled_critique, hide_cheap_entry
 from .critique import action_critique, stack_context
 from .engine import replay
 from .flop_critique import flop_cbet_note
@@ -34,7 +34,6 @@ from .replay_view import (
     load_snapshot,
     playback_frames,
 )
-from .sb_reference import sb_reference
 from .storage import connect
 from .strategy_guide import advice_at
 
@@ -689,30 +688,17 @@ class TableDialog:
                     "amount",
                 )
         if played is not None and self.actor == self.profile:
-            learned = distilled_critique(played, snap)
+            hide_model = (
+                snap.street == "Preflop" and played.action == "call"
+                and sum(a.action == "raise" for a in snap.history) <= 1
+                and hide_cheap_entry(next(s.position for s in snap.seats if s.is_hero), snap.hero_cards or ())
+            )
+            learned = None if hide_model else distilled_critique(played, snap)
             if learned:
                 add("\n" + learned.title + "\n", "street")
                 for text, bold in judge_spans(learned.judge_rows):
                     add(text, "judge_bold" if bold else "amount")
                 add("\n", "amount")
-        reference = sb_reference(snap) if self.actor == self.profile else None
-        if reference is not None and (
-            self.study
-            or (
-                played is not None
-                and suggestion
-                and suggestion.difference(played.action, played.amount)
-            )
-        ):
-            weight, depth = reference
-            add("\nSOLVER REFERENCE · FIRST IN FROM SB\n", "street")
-            add(f"Fold {weight:.1%} · continue {1 - weight:.1%}\n", "active")
-            add(
-                f"PokerData 100 BB sample, six seats, no ante, 5% rake capped at 1 BB. "
-                f"This hand was {depth:g} BB effective against the big blind. The room's rake "
-                "can differ. The sample does not split completing from raising here.\n",
-                "amount",
-            )
         if self.study and self.actor == self.profile and (
             not critique or not critique.rule.startswith("threebet_")
         ):

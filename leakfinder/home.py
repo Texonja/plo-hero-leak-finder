@@ -273,16 +273,11 @@ class HandReview(ttk.Frame):
             row += 1
         labels = [title]
         if item.judge_rows:
-            rows = tuple(
-                (heading, tuple(part for part in parts if part != "0 nut outs"))
-                if heading == "Hand" else (heading, parts)
-                for heading, parts in item.judge_rows
-            )
             body = tk.Text(frame, width=1, height=len(item.judge_rows), wrap="word", bg=WHITE,
                            fg=INK, relief="flat", borderwidth=0, highlightthickness=0,
                            padx=0, pady=0, spacing3=3, font=("Segoe UI", 10), takefocus=False)
             body.tag_configure("judge_bold", font=("Segoe UI", 10, "bold"))
-            for text, bold in judge_spans(rows):
+            for text, bold in judge_spans(item.judge_rows):
                 body.insert("end", text, "judge_bold" if bold else ())
             body.configure(state="disabled")
             body.grid(row=row, column=0, sticky="ew", pady=(5, 0))

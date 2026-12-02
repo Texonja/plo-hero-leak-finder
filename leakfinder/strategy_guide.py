@@ -27,7 +27,6 @@ from .preflop_spots import (
 )
 from .river_guide import advise_river
 from .river_holdings import nuts
-from .sb_reference import reference_choices, sb_reference
 from .statistics import tags
 from .vendor.common import RANK_VALUE
 from .vendor.primitives import best_plo_hand, classify_known_hand
@@ -273,15 +272,6 @@ def preflop_advice(snap, hero, seats):
             explanation
             + " These antes change the price of entering the pot beyond the guide's scope.",
         )
-    reference = sb_reference(snap)
-    if reference is not None:
-        fold, _ = reference
-        choices = reference_choices(fold)
-        note = f"The six-max 100 BB reference folds {fold:.1%} for this exact hand class. Continuing includes both completing and raising. The model assumes 5% rake capped at 1 BB. Actual rake and blind play can change the decision."
-        if not choices:
-            note += " The model mixes folding and continuing. Review both lines."
-        return advice("SB first-in solver reference", choices, note)
-
     note = " " + depth_note if depth_note else ""
     if not calls and not raises and pos in {"UTG", "HJ", "CO", "BTN"}:
         comparison = opening_comparison(

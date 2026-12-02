@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import NamedTuple
 
 from .analysis import wilson
+from .distill_explanation import judge_spans, preflop_hand
 from .distill_runtime import distilled_critique
 from .critique import action_critique, evidence_label, stack_context
 from .early_postflop import next_draws
@@ -167,15 +168,18 @@ def _guide_key(revision):
 
 
 def restore_items(entries):
-    return tuple(
-        ReviewItem(**(item | {
-            "cards": tuple(item["cards"]),
-            "judge_rows": tuple(
-                (heading, tuple(parts)) for heading, parts in item.get("judge_rows", ())
-            ),
-        }))
-        for item in entries
-    )
+    restored = []
+    for item in entries:
+        cards = tuple(item["cards"])
+        rows = tuple((heading, tuple(parts)) for heading, parts in item.get("judge_rows", ()))
+        if rows and item["street"] == "Preflop" and len(cards) == 4:
+            rows = tuple(
+                (heading, tuple(preflop_hand(cards)) if heading == "Hand" else parts)
+                for heading, parts in rows
+            )
+            item = item | {"explanation": "".join(text for text, _ in judge_spans(rows))}
+        restored.append(ReviewItem(**(item | {"cards": cards, "judge_rows": rows})))
+    return tuple(restored)
 
 
 def cached_guides(db, room, revision, *, critiques_only=False):
@@ -189,16 +193,22 @@ def cached_guides(db, room, revision, *, critiques_only=False):
         counts, entries, study, critiques = json.loads(zlib.decompress(row[0]))
         if set(counts) != set(STREETS):
             return None
+        critiques = restore_items(item for item in critiques if item["node"] != "sb_fold_reference")
         if critiques_only:
-            return restore_items(critiques)
+            return critiques
+        # Existing caches still contain rows from the removed small-blind comparison.
+        retired = Counter(item["hand"] for item in entries if item["title"] == "SB first-in solver reference")
+        if retired:
+            counts["Preflop"] = [[hand, n - retired[hand]] for hand, n in counts["Preflop"] if n > retired[hand]]
         return GuideIndex(
             {
                 street: tuple(tuple(row) for row in rows)
                 for street, rows in counts.items()
             },
-            restore_items(entries),
-            tuple(StudySpot(*entry[:12], tuple(entry[12]), *entry[13:]) for entry in study),
-            restore_items(critiques),
+            restore_items(item for item in entries if item["title"] != "SB first-in solver reference"),
+            tuple(StudySpot(*entry[:12], tuple(entry[12]), *entry[13:]) for entry in study
+                  if entry[8] != "SB first-in solver reference"),
+            critiques,
         )
     except (TypeError, ValueError, IndexError, KeyError, AttributeError, zlib.error):
         return None

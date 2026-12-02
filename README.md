@@ -2,7 +2,7 @@
 
 Offline PLO4 hand review for CoinPoker and iPoker. Your hands stay on your computer.
 
-**0.3.26 beta** · Windows x64 ZIP
+**0.3.27 beta** · Windows x64 ZIP
 
 ## Review your play
 

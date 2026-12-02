@@ -10,6 +10,7 @@ from functools import cached_property
 from .distill_explanation import judge_rows, judge_spans, played
 from .distill_facts import project
 from .distill_features import features
+from .distill_runtime import hide_cheap_entry
 from .explorer import session_keys
 from .replay_view import hero_decisions
 from .review_queue import ReviewItem, cached_guides, restore_items, save_guides, update_guides
@@ -17,6 +18,8 @@ from .storage import cohort
 from .vendor.primitives import best_plo_hand
 
 JUDGE = "distilled-sol-a2"
+CHEAP_ENTRIES = ("first in", "over a limp", "vs an open")
+CHEAP_CALL_GROUPS = tuple(f"Preflop call {entry} " for entry in CHEAP_ENTRIES)
 CARD_FORMAT = 1
 SCOPES = ("Last session", "Previous session", "Last 5 sessions", "All hands")
 HAND_TYPES = (
@@ -33,10 +36,10 @@ def decision_group(snapshot, action):
     raises = sum(a.street == "Preflop" and a.action == "raise" for a in snapshot.history)
     if snapshot.street == "Preflop":
         price = (
-            {1: "vs an open", 2: "vs a 3-bet"}.get(raises, "vs a 4-bet or more")
+            {1: CHEAP_ENTRIES[2], 2: "vs a 3-bet"}.get(raises, "vs a 4-bet or more")
             if raises else
-            "over a limp" if any(a.action == "call" for a in snapshot.history)
-            else "first in"
+            CHEAP_ENTRIES[1] if any(a.action == "call" for a in snapshot.history)
+            else CHEAP_ENTRIES[0]
         )
         holding = ("without an ace", "with one ace", "with aces")[
             min(2, sum(c[0] == "A" for c in snapshot.hero_cards))
@@ -61,6 +64,14 @@ class Flag:
     def action_number(self):
         # CoinPoker line numbers and iPoker action numbers increase throughout a hand.
         return int(self.item.ref.rsplit(" ", 1)[-1])
+
+    @property
+    def visible(self):
+        if self.item.node == "sb_fold_reference":
+            return False
+        # These group keys are persisted with every flag, including in existing libraries.
+        cheap_call = self.group.startswith(CHEAP_CALL_GROUPS)
+        return self.item.node != JUDGE or not cheap_call or not hide_cheap_entry(self.item.position, self.item.cards)
 
 
 @dataclass(frozen=True)
@@ -103,10 +114,12 @@ class MistakeIndex:
     def first_flags(self):
         first = {}
         for flag in self.flags:
+            if not flag.visible:
+                continue
             previous = first.get(flag.item.hand)
             if previous is None or flag.action_number < previous.action_number:
                 first[flag.item.hand] = flag
-        return tuple(flag for flag in self.flags if first[flag.item.hand] is flag)
+        return tuple(flag for flag in self.flags if first.get(flag.item.hand) is flag)
 
     def room_months(self, room):
         counts = Counter()

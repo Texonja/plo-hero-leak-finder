@@ -11,7 +11,6 @@ from tkinter.scrolledtext import ScrolledText
 from unittest.mock import patch
 
 from leakfinder.demo import load_demo
-from leakfinder.home import HandReview
 from leakfinder.mistakes import load_index
 from leakfinder.review_queue import build_queue, guide_revision
 from leakfinder.storage import connect, import_file, initialize, set_profile
@@ -27,11 +26,8 @@ def descendants(widget):
 
 
 class TableUITests(unittest.TestCase):
-    def assert_replay_notes(self, item, heading, *, study=False, dialog=None):
-        if dialog is None:
-            dialog = open_table(
-                self.root, self.path, item.hand, item.ref, item.hero, study=study
-            )
+    def assert_replay_notes(self, item, heading, *, study=False, heading_visible=True):
+        dialog = open_table(self.root, self.path, item.hand, item.ref, item.hero, study=study)
         self.assertIsNotNone(dialog)
         self.addCleanup(dialog.close)
         callback_errors = []
@@ -58,7 +54,10 @@ class TableUITests(unittest.TestCase):
             self.assertTrue(dialog.revealed)
             self.assertIn(f"Played: {dialog.played_event.action}", timeline())
             self.assertIn("HAND OUTCOME", timeline())
-            self.assertIn(heading, timeline())
+            if heading_visible:
+                self.assertIn(heading, timeline())
+            else:
+                self.assertNotIn(heading, timeline())
             dialog.reveal.invoke()
             self.assertEqual(callback_errors, [])
             self.assertFalse(dialog.revealed)
@@ -69,21 +68,23 @@ class TableUITests(unittest.TestCase):
         with closing(connect(self.path)) as db:
             load_demo(db)
             queue = build_queue(db, scope="All hands")
-        for rows, heading in (
-            (queue.critiques, "ACTION CRITIQUE"),
-            (queue.judgments, "LIKELY MISTAKE · DECISION JUDGE"),
-        ):
-            self.assertTrue(rows)
-            for item in rows:
-                with self.subTest(heading=heading, hand=item.number, ref=item.ref):
-                    self.assert_replay_notes(item, heading)
+            index = load_index(db, guide_revision(Workspace.library_key(db)))
+        self.assertTrue(queue.critiques)
+        for item in queue.critiques:
+            self.assert_replay_notes(item, "ACTION CRITIQUE")
+        model_flags = [flag for flag in index.flags if flag.item.judge_rows]
+        self.assertEqual({flag.visible for flag in model_flags}, {True, False})
+        for flag in model_flags:
+            with self.subTest(hand=flag.item.number, ref=flag.item.ref):
+                self.assert_replay_notes(flag.item, "LIKELY MISTAKE · DECISION JUDGE",
+                                         heading_visible=flag.visible)
         study = next(
             item for item in queue.study
             if (item.number, item.ref) == ("9000011999", "Action 20")
         )
         self.assert_replay_notes(study, "GUIDE ·", study=True)
 
-    def test_replay_notes_for_sb_solver_reference_and_ordinary_guide_cards(self):
+    def test_disables_sb_solver_reference_and_preserves_ordinary_guide_cards(self):
         # Same six-handed deal, with the recorded player folding from SB or UTG.
         sb_hand = """CoinPoker Hand #9900000001: PLO 4 (₮0.50/₮1.00) 2026/01/01 12:00:00 CET
 Table 'Replay test' 6-max Seat #1 is the button
@@ -119,30 +120,10 @@ Hand was run once
             queue = build_queue(db, room="CoinPoker", scope="All hands")
             index = load_index(db, guide_revision(Workspace.library_key(db)))
         items = {item.number: item for item in queue.guide_items}
-        for number, title, heading in (
-            ("9900000001", "SB first-in solver reference", "SOLVER REFERENCE · FIRST IN FROM SB"),
-            ("9900000002", "First in", "GUIDE · FIRST IN"),
-        ):
-            with self.subTest(card=title):
-                item = items[number]
-                self.assertIn(title, item.title)
-                self.assert_replay_notes(item, heading)
-        self.assert_replay_notes(
-            items["9900000001"], "SOLVER REFERENCE · FIRST IN FROM SB", study=True
-        )
-        sb_flag = next(f for f in index.flags if f.item.node == "sb_fold_reference")
-        opened = []
-        review = HandReview(self.root, lambda item: opened.append(
-            open_table(self.root, self.path, item.hand, item.ref, item.hero)
-        ))
-        self.addCleanup(review.destroy)
-        review.paint((sb_flag,), 2, "")
-        next(widget for widget in descendants(review.rows)
-             if isinstance(widget, ttk.Button) and "Open table" in widget.cget("text")).invoke()
-        dialog, = opened
-        self.assert_replay_notes(
-            sb_flag.item, "SOLVER REFERENCE · FIRST IN FROM SB", dialog=dialog
-        )
+        self.assertFalse(any(f.item.node == "sb_fold_reference" for f in index.flags))
+        for number in ("9900000001", "9900000002"):
+            self.assertTrue(items[number].title.startswith("First in"))
+            self.assert_replay_notes(items[number], "GUIDE · FIRST IN")
 
     def wait_for_playback(self, dialog):
         finished = tk.BooleanVar(master=self.root)

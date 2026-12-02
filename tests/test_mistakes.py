@@ -2,12 +2,44 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
-from leakfinder.mistakes import Flag, MistakeIndex, deduplicate, recurring
+from leakfinder.mistakes import Flag, MistakeIndex, decision_group, deduplicate, recurring
 from leakfinder.review_queue import ReviewItem
 from leakfinder.ui import style_sentences
 
 
 class MistakeTests(unittest.TestCase):
+    def test_cheap_model_entries_are_filtered_before_selecting_one_flag_per_hand(self):
+        row = ReviewItem(1, "iPoker", "1", "Hero", "distilled-sol-a2",
+                         "Preflop", "Action 8", "call", "Likely mistake", "", "", "Critique")
+        entries = (
+            ("BTN", ("5s", "4d", "3h", "3c"), ("call",), False),
+            ("BTN", ("4s", "4c", "2s", "2c"), ("raise",), False),
+            ("CO", ("7s", "6s", "5d", "5h"), ("raise",), False),
+            ("CO", ("9h", "8h", "7c", "5d"), (), False),
+            ("SB", ("6s", "6c", "4h", "4d"), ("raise",), True),
+            ("CO", ("5s", "5c", "4h", "2d"), ("call",), True),
+            ("BTN", ("4s", "4c", "2s", "2c"), ("raise", "raise"), True),
+        )
+        flags = []
+        expected = []
+        for n, (position, cards, actions, visible) in enumerate(entries, 1):
+            snap = SimpleNamespace(street="Preflop", hero_cards=cards, history=[
+                SimpleNamespace(street="Preflop", action=action) for action in actions
+            ])
+            item = replace(row, hand=n, number=str(n), cards=cards, position=position)
+            flag = Flag(item, decision_group(snap, "call"), 5, "2026-01", "session")
+            flags.append(flag)
+            if visible:
+                expected.append(flag)
+
+        late = replace(flags[0], item=replace(flags[0].item, street="River", ref="Action 20"),
+                       group="River call in a limped pot with one pair", bb=30)
+        rule = replace(flags[1], item=replace(flags[1].item, node="preflop_weak_cold_call", suggested="Fold"))
+        retired = replace(flags[3], item=replace(flags[3].item, node="sb_fold_reference"))
+        index = MistakeIndex((late, rule, retired, *flags), {}, {"iPoker": {"2026-01": 10}}, {"iPoker": 10}, {})
+        self.assertEqual(index.select("Both", "All hands", "All streets"), ((late, rule, *expected), 10))
+        self.assertEqual(index.monthly("Both"), [("2026-01", 10, 50.0)])
+
     def test_deduplication_keeps_the_alternative_and_retains_separate_decisions(self):
         judge = ReviewItem(5, "iPoker", "20", "Hero", "distilled-sol-a2",
                            "Flop", "Action 3", "call", "Likely mistake", "", "", "Critique")
