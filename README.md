@@ -26,3 +26,6 @@ On an independent test of 10,000 decisions, it flagged 848. Sol confirmed 601 as
 Run from source with `python launch.pyw` using Python 3.11 or later and Tk.
 
 [User guide](docs/USER-GUIDE.md) · [Sources and sample provenance](SOURCES.txt)
+
+## License
+MIT, see [LICENSE](LICENSE).
