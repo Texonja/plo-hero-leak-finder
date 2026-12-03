@@ -13,9 +13,9 @@ Offline PLO4 hand review for CoinPoker and iPoker. Your hands stay on your compu
 
 Try the missed squeeze in HeroDemo hand `9000020001`. After an open and four calls, Hero flat-called 2.5 BB with aces from the big blind. The app suggests squeezing for value.
 
-**Decision judge.** The judge follows one rule: a false alarm is worse than a missed mistake. Criticizing a well-played hand teaches the wrong lesson, so the model stays silent unless it is confident. It runs locally and was trained on 100,000 decisions graded by the large language model Sol 6.2.
+**Decision judge.** The judge follows one rule: a false alarm is worse than a missed mistake. Criticizing a well-played hand teaches the wrong lesson, so the model stays silent unless it is confident. It runs locally and was trained on 100000 decisions graded by the large language model OpenAI Sol 6.2.
 
-On an independent test of 10,000 decisions, it flagged 848. Sol confirmed 601 as mistakes, graded 247 as unclear and judged none as correct. That caution has a price: the judge catches about 57% of the decisions Sol called mistakes, most often preflop and least often on the river. The rest go unflagged by design. [Methodology](docs/METHODOLOGY.md)
+On an independent test of 10000 decisions, it flagged 848. Sol confirmed 601 as mistakes, graded 247 as unclear and judged none as correct. That caution has a price: the judge catches about 57% of the decisions Sol called mistakes, most often preflop and least often on the river. The rest go unflagged by design. [Methodology](docs/METHODOLOGY.md)
 
 ## Quick start
 
