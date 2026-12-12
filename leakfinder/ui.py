@@ -24,6 +24,7 @@ from .analysis import (
     update_comparison,
 )
 from .demo import demo_path, load_demo
+from .distill_runtime import load as load_model
 from .home import BG, INK, MUTED, NAV, NAV_ACTIVE, ORANGE, HandReview
 from .mistakes import SCOPES, load_index, month_label
 from .review_queue import guide_revision, latest_batch_rooms, remember_batch
@@ -202,6 +203,7 @@ def prepare_startup(root, path):
 
     def prepare():
         try:
+            load_model()
             with closing(open_library(path)):
                 pass
         except Exception as exc:
@@ -246,7 +248,7 @@ class Workspace:
         self.jobs = Queue()
         self.room = tk.StringVar(value="Both")
         self.street = tk.StringVar(value="All streets")
-        self.scope = tk.StringVar(value="Last 5 sessions")
+        self.scope = tk.StringVar(value="All hands" if start_demo else "Last 5 sessions")
         self.status = tk.StringVar(value="Ready")
         self.hero_text = tk.StringVar()
         root.title(f"PLO Hero Leak Finder · {__version__}")
@@ -544,7 +546,7 @@ class Workspace:
             self.db, self.path, self.is_demo = db, path, demo
             self.room.set("Both")
             self.street.set("All streets")
-            self.scope.set("Last 5 sessions")
+            self.scope.set("All hands" if demo else "Last 5 sessions")
             self.mistake_index = self.index_key = None
             self.room_results.clear()
             self.home.show_recurring = False
@@ -823,10 +825,11 @@ class Workspace:
 
             index = load_index(db, guide_revision(key), progress, workload)
             warnings = self.prepare_reports(db) if prepare and any(index.played.values()) else ()
-            return key, index, warnings
+            splash_count = db.execute("SELECT count(*) FROM splash_hands").fetchone()[0]
+            return key, index, warnings, splash_count
 
         def done(result):
-            self.index_key, self.mistake_index, warnings = result
+            self.index_key, self.mistake_index, warnings, self.splash_count = result
             self.room_results.clear()
             self.update_scopes()
             self.paint_review()
@@ -869,7 +872,7 @@ class Workspace:
         choices = (*SCOPES[:-1], *self.scope_months, SCOPES[-1])
         self.scope_box.configure(values=choices)
         if self.scope.get() not in choices:
-            self.scope.set("Last 5 sessions")
+            self.scope.set("All hands" if self.is_demo else "Last 5 sessions")
 
     def paint_review(self):
         if self.mistake_index is None:
@@ -880,8 +883,11 @@ class Workspace:
         flags, hands = index.select(room, scope, self.street.get())
         played = sum(n for r, n in index.played.items() if room in ("Both", r))
         imported = sum(n for r, n in index.imported.items() if room in ("Both", r))
+        skipped = self.splash_count if room in ("Both", "CoinPoker") else 0
         if not imported:
             empty = "Import hand histories to look for mistakes."
+        elif not played and imported == skipped:
+            empty = "Only Splash pots were imported. Hand review skips these hands."
         elif not played:
             empty = "Choose your Hero screen name to review your hands."
         elif not hands:
@@ -889,7 +895,10 @@ class Workspace:
         else:
             empty = "No mistakes flagged in this selection."
         self.home.paint(flags, hands, empty)
-        self.status.set(f"{imported:,} imported hands   ·   {played:,} hands played by you")
+        status = f"{imported:,} imported hands   ·   {played:,} Hero hands in review"
+        if skipped:
+            status += f"   ·   {skipped:,} Splash {'pot' if skipped == 1 else 'pots'} excluded"
+        self.status.set(status)
 
     def paint_months(self):
         rows = self.mistake_index.monthly(self.room.get()) if self.mistake_index else ()

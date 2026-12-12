@@ -25,6 +25,7 @@ from .vendor.primitives import (
 
 STREETS = ("Preflop", "Flop", "Turn", "River")
 SCALE = 1_000_000
+SPLASH_DROP = re.compile(r"^[ \t]*SPLASH[ \t]+dropped\b", re.IGNORECASE | re.MULTILINE)
 
 
 class Excluded(ValueError):

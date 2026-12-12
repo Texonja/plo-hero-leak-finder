@@ -1,6 +1,7 @@
 """Offline PLO4 decision review from the frozen model."""
 from dataclasses import dataclass
 from functools import lru_cache
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from .vendor.common import RANK_VALUE
 
 RULE = "distilled-sol-a2"
 DATA = Path(__file__).with_name("distilled_model")
+# Hash the UTF-8 text with universal newlines so Git checkouts and ZIPs agree.
+MODEL_SHA256 = "c47982609dc7999e3b98db0483860c1207525151165232f2bd6b074ae87d58c0"
 
 
 @dataclass(frozen=True)
@@ -65,16 +68,22 @@ class ReviewModel:
 @lru_cache(maxsize=1)
 def load():
     filename = DATA / "model.json"
-    if not filename.is_file():
-        return None
-    return ReviewModel(json.loads(filename.read_text(encoding="utf-8")))
+    try:
+        text = filename.read_text(encoding="utf-8")
+        if sha256(text.encode("utf-8")).hexdigest() != MODEL_SHA256:
+            raise ValueError("Model checksum mismatch")
+        return ReviewModel(json.loads(text))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            "The Decision Judge model is missing or damaged. "
+            "Extract the complete Windows ZIP again into a new folder, then run START.BAT."
+        ) from exc
 
 
 def distilled_critique(event, snap):
     if event.action not in ACTIONS:
         return None
-    model = load()
-    return model.check(event, snap) if model is not None else None
+    return load().check(event, snap)
 
 
 def hide_cheap_entry(position, cards):

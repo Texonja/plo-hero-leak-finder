@@ -301,7 +301,7 @@ class DistilledRuntimeTest(unittest.TestCase):
         app.scope.set("All hands")
         app.paint_review()
         flags, hands, _ = app.home.current
-        self.assertEqual(hands, 644)
+        self.assertEqual(hands, 643)
         self.assertTrue(any(f.item.judge_rows for f in flags))
         root.update()
         self.assertEqual(errors, [])

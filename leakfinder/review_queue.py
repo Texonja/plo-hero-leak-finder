@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from .analysis import wilson
 from .distill_explanation import judge_spans, preflop_hand
-from .distill_runtime import distilled_critique
+from .distill_runtime import MODEL_SHA256, distilled_critique
 from .critique import action_critique, evidence_label, stack_context
 from .early_postflop import next_draws
 from .explorer import session_keys
@@ -33,7 +33,7 @@ from .vendor.common import RANK_VALUE
 from .vendor.primitives import best_plo_hand
 
 REVIEW_PAGE_SIZE = 12
-GUIDE_CACHE_VERSION = 21
+GUIDE_CACHE_VERSION = "22-" + MODEL_SHA256
 
 
 @dataclass(frozen=True)
@@ -328,7 +328,8 @@ def _profile_changes(db, room, previous_aliases):
             ), old_cohort(hand,hero) AS MATERIALIZED (
                 SELECT h.id,min(s.name) FROM hands h JOIN seats s ON s.hand=h.id
                 JOIN old_aliases a ON a.room=h.room AND a.name=s.name
-                WHERE h.conflict=0 AND (?='Both' OR h.room=?) GROUP BY h.id
+                WHERE h.conflict=0 AND h.id NOT IN (SELECT hand FROM splash_hands)
+                AND (?='Both' OR h.room=?) GROUP BY h.id
                 HAVING count(*)=1 AND (h.hint='' OR h.hint=min(s.name))
             )
             SELECT old.hand FROM old_cohort old

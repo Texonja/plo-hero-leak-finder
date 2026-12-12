@@ -154,7 +154,7 @@ def refresh(db, progress=None):
                 row = db.execute(
                     """SELECT h.room,h.hint,h.cards,o.rowid,o.locator,o.raw FROM hands h
                     JOIN origins o ON o.rowid=(SELECT min(rowid) FROM origins WHERE hand=h.id)
-                    WHERE h.id=? AND h.conflict=0""",
+                    WHERE h.id=? AND h.conflict=0 AND h.id NOT IN (SELECT hand FROM splash_hands)""",
                     (hid,),
                 ).fetchone()
                 if not row:

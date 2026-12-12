@@ -191,7 +191,7 @@ class StrategyTests(unittest.TestCase):
             cohort(db)
             index = index_guides(db, "Both")
             queue = build_queue(db, scope="All hands", findings={}, guide_index=index)
-            self.assertEqual(queue.hand_count, 644)
+            self.assertEqual(queue.hand_count, 643)
             self.assertEqual(len(queue.items), len({i.hand for i in (*queue.critiques, *queue.guide_items)}))
             for item in queue.items:
                 self.assertIn(

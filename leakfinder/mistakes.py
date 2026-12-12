@@ -10,10 +10,10 @@ from functools import cached_property
 from .distill_explanation import judge_rows, judge_spans, played
 from .distill_facts import project
 from .distill_features import features
-from .distill_runtime import hide_cheap_entry
+from .distill_runtime import hide_cheap_entry, load as load_model
 from .explorer import session_keys
 from .replay_view import hero_decisions
-from .review_queue import ReviewItem, cached_guides, restore_items, save_guides, update_guides
+from .review_queue import ReviewItem, _guide_key, cached_guides, restore_items, save_guides, update_guides
 from .storage import cohort
 from .vendor.primitives import best_plo_hand
 
@@ -242,6 +242,7 @@ def _roster(db, wanted):
 
 def load_index(db, revision, progress=None, workload=None):
     """Reuse the guide cache and compute extra facts only for flagged decisions."""
+    load_model()  # Never read or write a rules-only index if the model is unavailable.
     db.execute("""CREATE TABLE IF NOT EXISTS mistake_view_v1(
         id INTEGER PRIMARY KEY,revision TEXT,payload BLOB)""")
     prior = db.execute("SELECT revision,payload FROM mistake_view_v1 WHERE id=1").fetchone()
@@ -276,8 +277,9 @@ def load_index(db, revision, progress=None, workload=None):
         flag_dates, sessions, months, played = _roster(db, by_hand)
         imported = dict(db.execute("SELECT room,count(*) FROM hands GROUP BY room"))
         old = {}
-        if prior:
-            _, (watermark, _) = json.loads(prior[0])
+        prior_key = _guide_key(prior[0]) if prior else None
+        if prior_key:
+            watermark, _ = prior_key
             changed = {r[0] for r in db.execute(
                 "SELECT DISTINCT hand FROM hand_changes WHERE revision>?", (watermark,)
             )}

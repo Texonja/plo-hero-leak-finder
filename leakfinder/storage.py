@@ -15,11 +15,11 @@ from pathlib import Path
 
 from .bet_sizing import bet_size_key
 from .engine import METRICS, replay
-from .importers import Excluded, Record, decode, sources
+from .importers import SPLASH_DROP, Excluded, Record, decode, sources
 from .library_backup import backup_before_upgrade
 from .statistics import observations, settlements, tags
 
-LIBRARY_VERSION = 7
+LIBRARY_VERSION = 8
 POSSIBLE_GROUP = re.compile(r"[.,]\d{3}(?![\d.,])|&#")
 
 SCHEMA = """
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS import_recovery(id INTEGER PRIMARY KEY CHECK(id=1), r
 CREATE TABLE IF NOT EXISTS review_guide_cache(room TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS review_comparison_cache(room TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS hands(id INTEGER PRIMARY KEY, room TEXT, number TEXT, day TEXT, hint TEXT, fingerprint TEXT, cards TEXT, conflict INTEGER DEFAULT 0, UNIQUE(room,number));
+CREATE TABLE IF NOT EXISTS splash_hands(hand INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS seats(hand INTEGER, name TEXT, PRIMARY KEY(hand,name));
 CREATE TABLE IF NOT EXISTS origins(hand INTEGER, source INTEGER, locator TEXT, raw BLOB, PRIMARY KEY(source,locator));
 CREATE INDEX IF NOT EXISTS origins_hand ON origins(hand);
@@ -96,9 +97,11 @@ def initialize(db):
                 )
                 ds, events = replay(hand)
                 store_facts(db, row["id"], hand, ds, events)
-        elif version:
+        elif 0 < version < 7:
             migrate_raise_sizes(db)
         if version:
+            migrate_splash_hands(db)
+        if 0 < version < 7:
             db.execute("DELETE FROM review_comparison_cache")
         if version in (1, 2, 3, 4):
             # Only the previous selection needs reconstruction. Older releases
@@ -108,6 +111,16 @@ def initialize(db):
                 WHERE o.rowid=(SELECT min(p.rowid) FROM origins p WHERE p.hand=o.hand)""")
         db.execute(f"PRAGMA user_version={LIBRARY_VERSION}")
     db.execute("PRAGMA journal_mode=WAL")
+
+
+def migrate_splash_hands(db):
+    """Check all CoinPoker copies once. Invalidate only the affected hands."""
+    revision = data_revision(db) + 1
+    for hid, raw in db.execute("""SELECT h.id,o.raw FROM hands h
+            JOIN origins o ON o.hand=h.id WHERE h.room='CoinPoker'"""):
+        if SPLASH_DROP.search(zlib.decompress(raw).decode("utf-8")):
+            db.execute("INSERT OR IGNORE INTO splash_hands VALUES(?)", (hid,))
+            db.execute("INSERT OR REPLACE INTO hand_changes VALUES(?,?)", (hid, revision))
 
 
 def migrate_raise_sizes(db):
@@ -467,6 +480,10 @@ def _import_record(db, src, record, revision, *, retry=False, restored_id=None):
         if restored_id is None:
             db.execute("INSERT INTO import_delta VALUES(?,?,?)", (src, hid, revision))
         result = "new hands"
+    # Preserve the deal for Luck and variance even when the bonus makes
+    # decision prices unreliable. One marked copy is enough to exclude it.
+    if hand.room == "CoinPoker" and SPLASH_DROP.search(record.raw):
+        db.execute("INSERT OR IGNORE INTO splash_hands VALUES(?)", (hid,))
     if changed:
         db.execute(
             "INSERT OR REPLACE INTO hand_changes VALUES(?,?)", (hid, revision)
@@ -598,7 +615,8 @@ def cohort(db, room="Both", *, after_hand=0):
         """INSERT INTO cohort
         SELECT h.id,min(s.name) FROM hands h JOIN seats s ON s.hand=h.id
         JOIN aliases a ON a.room=h.room AND a.name=s.name
-        WHERE h.id>? AND h.conflict=0 AND (?='Both' OR h.room=?) GROUP BY h.id
+        WHERE h.id>? AND h.conflict=0 AND h.id NOT IN (SELECT hand FROM splash_hands)
+        AND (?='Both' OR h.room=?) GROUP BY h.id
         HAVING count(*)=1 AND (h.hint='' OR h.hint=min(s.name))""",
         (after_hand, room, room),
     )

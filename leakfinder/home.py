@@ -161,7 +161,7 @@ class HandReview(ttk.Frame):
             selected, name = self.groups, "Recurring leaks"
         else:
             selected, name = flags, "Mistakes"
-        self._clear_cards(f"{name} ({len(selected):,})   ·   {hands:,} hands played")
+        self._clear_cards(f"{name} ({len(selected):,})   ·   {hands:,} hands in review")
         if not selected:
             message = (
                 "No mistake repeated at least 10 times across 3 sessions."

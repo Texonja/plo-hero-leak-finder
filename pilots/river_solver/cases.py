@@ -5,7 +5,7 @@ from itertools import combinations
 
 from leakfinder import demo
 from leakfinder.critique import critique_for
-from leakfinder.replay_view import ReplayAction
+from leakfinder.replay_view import ReplayAction, hero_decisions
 from leakfinder.review_queue import index_guides
 from leakfinder.storage import cohort, connect, initialize
 from leakfinder.strategy_guide import advice_at
@@ -43,7 +43,7 @@ def read_demo():
     initialize(db)
     demo.load_demo(db)
     cohort(db, "Both")
-    ids = {n for ns in FAMILIES.values() for n in ns} | {8585}
+    ids = {n for ns in FAMILIES.values() for n in ns}
     result = {}
 
     def inspect(e, s, a):
@@ -53,9 +53,16 @@ def read_demo():
 
     try:
         index_guides(db, "Both", audit=inspect)
+        assert set(result) == ids
+        # The pilot records this four-way exclusion in excluded.json. Keep
+        # its original snapshot for the player count, without scoring it.
+        hid, hero = db.execute("""SELECT h.id,h.hint FROM hands h
+            JOIN splash_hands s ON s.hand=h.id
+            WHERE h.room='CoinPoker' AND h.number='9000008585'""").fetchone()
+        event, snap = next(hero_decisions(db, hid, hero, "River"))
+        result[8585] = snap, event, {"excluded": "Splash pot"}
     finally:
         db.close()
-    assert set(result) == ids
     return result
 
 

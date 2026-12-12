@@ -21,6 +21,8 @@ class RoundTwoTests(unittest.TestCase):
         from pilots.river_solver.cases import case, read_demo
 
         demo = read_demo()
+        self.assertEqual(demo[8585][2], {"excluded": "Splash pot"})
+        self.assertEqual(sum(seat.live for seat in demo[8585][0].seats), 4)
         families = (
             ("river_call_large_raise", 10026, (False, True, True, True)),
             ("river_call_four_flush_board", 4202, (False, True, True, False)),

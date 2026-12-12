@@ -96,14 +96,17 @@ class DesktopTests(unittest.TestCase):
     def test_demo_uses_hands_from_both_rooms_and_replays_flagged_actions(self):
         self.assertTrue(self.app.is_demo)
         self.assertFalse(self.personal.exists())
-        self.assertEqual(self.app.mistake_index.played, {"CoinPoker": 320, "iPoker": 324})
+        self.assertEqual(self.app.mistake_index.played, {"CoinPoker": 319, "iPoker": 324})
         self.assertEqual(profile(self.app.db), {"CoinPoker": ["HeroDemo"], "iPoker": ["HeroDemo"]})
         flags = self.app.mistake_index.flags
         self.assertEqual(len(flags), len({(f.item.hand, f.item.ref) for f in flags}))
         self.assertEqual([f.bb for f in flags], sorted((f.bb for f in flags), reverse=True))
         self.assertTrue(any(f.item.node == "distilled-sol-a2" for f in flags))
         self.assertTrue(any(f.item.node == "flop_raise_call_no_draw" for f in flags))
-        self.assertEqual(self.app.scope.get(), "Last 5 sessions")
+        self.assertEqual(self.app.scope.get(), "All hands")
+        self.assertEqual(self.app.home.current[1], 643)
+        self.assertEqual(len(self.app.home.current[0]), 11)
+        self.assertIn("1 Splash pot excluded", self.app.status.get())
 
     def test_error_list_has_a_bounded_height_and_keeps_every_file(self):
         self.assertIn(__version__, self.root.title())
@@ -143,6 +146,15 @@ class DesktopTests(unittest.TestCase):
         log = directory / "PLO Hero Leak Finder" / "errors.log"
         self.assertIn(str(log), dialog.call_args.args[1])
         self.assertIn("OperationalError", log.read_text(encoding="utf-8"))
+
+    def test_startup_checks_the_model_before_opening_the_library(self):
+        with (
+            patch("leakfinder.ui.load_model", side_effect=RuntimeError("Extract the complete Windows ZIP")),
+            patch("leakfinder.ui.open_library") as opened,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Extract the complete Windows ZIP"):
+                prepare_startup(self.root, self.personal)
+            opened.assert_not_called()
 
     def test_startup_window_is_visible_and_responsive_during_library_open(self):
         started = Event()
@@ -218,7 +230,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(values[:3], ("Last session", "Previous session", "Last 5 sessions"))
         self.assertEqual(values[-1], "All hands")
         self.assertIn("January 2026", values)
-        january = app.db.execute("SELECT count(*) FROM hands WHERE day LIKE '2026-01-%'").fetchone()[0]
+        january = app.db.execute("""SELECT count(*) FROM hands WHERE day LIKE '2026-01-%'
+            AND id NOT IN (SELECT hand FROM splash_hands)""").fetchone()[0]
         index = app.mistake_index
         with patch("leakfinder.ui.load_index", side_effect=AssertionError("Index rebuilt")):
             app.scope.set("January 2026")
@@ -323,11 +336,13 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(profile(self.app.db)["CoinPoker"], ["Hero"])
         self.app.switch_library(True)
         self.wait()
+        self.assertEqual(self.app.scope.get(), "All hands")
         self.assertEqual(
             self.app.db.execute("SELECT count(*) FROM hands").fetchone()[0], 644
         )
         self.app.switch_library(False)
         self.wait()
+        self.assertEqual(self.app.scope.get(), "Last 5 sessions")
         self.assertEqual(profile(self.app.db)["CoinPoker"], ["Hero"])
         self.assertTrue(demo_path(self.personal).is_file())
         self.assertIn("My hands", self.app.library_text.get())

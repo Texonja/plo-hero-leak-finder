@@ -7,8 +7,9 @@ PLO Hero Leak Finder for Windows x64
    with Import > Import files or Import folder. Set your screen names
    under Player > Personal Hero aliases.
 
-Hand review has two lists: Mistakes and Recurring leaks. Hands defaults
-to Last 5 sessions. Open table starts just before a flagged decision.
+Hand review has two lists: Mistakes and Recurring leaks. HeroDemo starts
+on All hands. My hands starts on Last 5 sessions.
+Open table starts just before a flagged decision.
 Reveal action & outcome shows the recorded play and any review notes.
 
 See docs/USER-GUIDE.md for the reports, replay controls and local data.

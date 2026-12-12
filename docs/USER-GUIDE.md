@@ -22,13 +22,20 @@ and why.
   10 times across 3 sessions. Pick a group to see its biggest examples.
 - Use **Hands** to choose the last session, the session before that, the last
   five sessions, a month, or all hands. Both lists use the same selection.
-  By default you see the last five sessions. A gap of more than 45 minutes
+  HeroDemo starts on **All hands**. Your library starts on **Last 5 sessions**.
+  A gap of more than 45 minutes
   between hands in a room starts a new session.
+
+CoinPoker Splash pots stay in your library and count toward **Luck and variance**.
+Hand review and the other reports skip them because the extra money changes
+the price of a call. A regular Splash Fee does not exclude a hand.
 
 **Open table** starts the replay just before the decision. Use **Reveal action
 & outcome** to see your play, the rest of the hand and any review notes. Use
 **Amounts** to switch between currency and BB. **Full hand history** opens the
 original local record.
+
+![HeroDemo on the flop before the decision, with stacks and action history in BB](screenshots/replay.png)
 
 ## Reports
 
@@ -52,4 +59,8 @@ For an upgrade that changes the database format, the app saves a copy in the
 library's backups folder first. On Windows the local log is normally under
 `%LOCALAPPDATA%\PLO Hero Leak Finder\errors.log`.
 
-[Methodology](METHODOLOGY.md) · [Sources](../SOURCES.txt)
+If the Decision Judge model is missing or damaged, the app stops before opening
+your library. Extract the complete Windows ZIP into a new folder and run **START.BAT**.
+Your hand histories stay in the same local library.
+
+[Architecture](ARCHITECTURE.md) · [Methodology](METHODOLOGY.md) · [Sources](../SOURCES.txt)
