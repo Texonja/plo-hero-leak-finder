@@ -289,7 +289,8 @@ class ReplayViewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, connect(":memory:") as db:
             initialize(db)
             redacted = Path(tmp) / "redacted.txt"
-            raw = original("coin", 30)
+            # Normalize checkout line endings before write_text adds native ones.
+            raw = (FIX / "coin-30.hh").read_text(encoding="utf-8")
             redacted.write_text(
                 raw.replace("Dealt to Hero [Kh 8h 2h Ts]", "Dealt to Hero"),
                 encoding="utf-8",

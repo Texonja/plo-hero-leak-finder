@@ -329,7 +329,7 @@ class DesktopTests(unittest.TestCase):
             self.app.import_menu.invoke("Import files…")
             self.wait()
         self.assertFalse(self.app.is_demo)
-        self.assertEqual(self.app.path, self.personal)
+        self.assertTrue(self.app.path.samefile(self.personal))
         self.assertEqual(
             self.app.db.execute("SELECT count(*) FROM hands").fetchone()[0], 1
         )
@@ -385,10 +385,8 @@ class DesktopTests(unittest.TestCase):
             ("iPoker", 1),
         )
         self.assertIn("1 new hands", self.app.notice.get())
-        self.assertEqual(
-            Path(self.app.db.execute("SELECT path FROM imports").fetchone()[0]),
-            day / "session.XML",
-        )
+        imported = Path(self.app.db.execute("SELECT path FROM imports").fetchone()[0])
+        self.assertTrue(imported.samefile(day / "session.XML"))
 
     def test_only_the_five_reports_are_reachable_in_both_libraries(self):
         app = self.app
