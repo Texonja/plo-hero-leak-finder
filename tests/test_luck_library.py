@@ -48,6 +48,7 @@ class LuckLibrary(unittest.TestCase):
             )["hands"],
             1,
         )
+        self.assertEqual(luck.report(self.db, start="19.04.2026", end="19.04.2026")["hands"], 1)
         for args in [
             ("CoinPoker",),
             ("Both", ("USD", 1000000)),

@@ -7,10 +7,10 @@ import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date
 from statistics import NormalDist
 
 from . import luck_exclusions, luck_totals
+from .date_fields import report_day
 from .importers import Record, decode
 from .luck_cards import DENOM, NAMES, PAIR_HITS, deal_counts, events
 from .river_holdings import CARD_ID
@@ -254,8 +254,7 @@ def add_bin(tallies, i, ways, hit, count):
 
 
 def report(db, room="Both", stake=None, start="", end="", alias="", all_flops=False):
-    start = date.fromisoformat(start).isoformat() if start else ""
-    end = date.fromisoformat(end).isoformat() if end else ""
+    start, end = report_day(start), report_day(end)
     if start and end and start > end:
         raise ValueError("Start date is after the end date.")
     # A selection, its additive histogram and replay examples share a snapshot.

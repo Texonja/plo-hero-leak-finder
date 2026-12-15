@@ -2,7 +2,7 @@
 
 Offline PLO4 hand review for CoinPoker and iPoker. Your hands stay on your computer.
 
-**0.4.0 beta** · [Download the latest Windows x64 release](https://github.com/Texonja/plo-hero-leak-finder/releases/latest)
+**0.4.1 beta** · [Download the latest Windows x64 release](https://github.com/Texonja/plo-hero-leak-finder/releases/latest)
 
 ![HeroDemo hand review with a flop call, a preflop limp-reraise and the suggested alternatives](docs/screenshots/main.png)
 

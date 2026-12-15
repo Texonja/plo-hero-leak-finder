@@ -87,7 +87,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([g.previous for g in coin], [None, 1.0])
         self.assertIsNone(ip[0].previous)
         self.assertEqual([g.result_hands for g in coin], [2, 1])
-        reports.report("FOLD_TO_RIVER_PROBE", "Session", "2026-01-01", "2026-01-01")
+        reports.report("FOLD_TO_RIVER_PROBE", "Session", "01.01.2026", "2026-01-01")
         for key, g in reports.groups.items():
             self.assertEqual(g.n, 0)
             self.assertEqual(

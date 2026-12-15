@@ -7,12 +7,13 @@ import re
 import sqlite3
 import zlib
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from queue import Empty, Queue
 from threading import Thread
 
 from .analysis import wilson
 from .bet_sizing import LABELS as SIZE_LABELS
+from .date_fields import date_field, report_day
 from .hover_help import CONFIDENCE_HELP, HoverHelp, tree_help
 from .importers import SCALE
 from .statistics import BITS, DEFS, sizing
@@ -160,9 +161,7 @@ class Reports:
         dimension = ALIASES.get(dimension, dimension)
         if dimension not in DIMENSIONS or metric not in DEFS:
             raise ValueError("Unknown metric or breakdown.")
-        for value in (start, end):
-            if value and date.fromisoformat(value).isoformat() != value:
-                raise ValueError("Use dates in YYYY-MM-DD format.")
+        start, end = report_day(start), report_day(end)
         if start and end and start > end:
             raise ValueError("Start date must precede end date.")
         self.metric, self.dimension = metric, dimension
@@ -479,12 +478,9 @@ class ExplorerWindow:
         dates = ttk.Frame(outer)
         dates.pack(fill="x", pady=(3, 8))
         for label, v in (("From", self.start), ("Through", self.end)):
-            ttk.Label(dates, text=label).pack(side="left", padx=(0, 4))
-            entry = ttk.Entry(dates, textvariable=v, width=12)
-            entry.pack(side="left", padx=(0, 8))
-            entry.bind("<Return>", self.run_report)
+            date_field(dates, label, v, self.run_report)
         ttk.Button(dates, text="Apply dates", command=self.run_report).pack(side="left")
-        ttk.Label(dates, text="YYYY-MM-DD, inclusive", padding=(8, 0)).pack(side="left")
+        ttk.Label(dates, text="DD.MM.YYYY or YYYY-MM-DD, inclusive", padding=(8, 0)).pack(side="left")
         self.review_button = ttk.Button(dates, text="View hands…", command=self.drill)
         self.review_button.pack(side="right")
         self.tree = table(

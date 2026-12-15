@@ -5,10 +5,11 @@ import sqlite3
 import zlib
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import NamedTuple
 
 from .analysis import wilson
+from .date_fields import report_day
 from .distill_explanation import judge_spans, preflop_hand
 from .distill_runtime import MODEL_SHA256, distilled_critique
 from .critique import action_critique, evidence_label, stack_context
@@ -824,12 +825,10 @@ def latest_batch_rooms(db):
 # First listed descriptive situation wins if several metrics describe one action.
 # Hand results, showdown and the unresolved fold-to-c-bet denominator are ineligible.
 def validate_review_day(value):
-    try:
-        if date.fromisoformat(value).isoformat() == value:
-            return value
-    except ValueError:
-        pass
-    raise ValueError("Enter a valid date in YYYY-MM-DD format.")
+    day = report_day(value)
+    if not day:
+        raise ValueError("Enter a valid date in DD.MM.YYYY or YYYY-MM-DD format.")
+    return day
 
 
 def prepare_hands(db, room, scope, *, day=""):

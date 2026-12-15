@@ -7,6 +7,7 @@ from queue import Empty, Queue
 from tkinter import ttk
 
 from . import luck
+from .date_fields import date_field
 from .home import INK, MUTED
 from .replay_view import available_actions, chip_text
 from .storage import connect, profile
@@ -137,11 +138,13 @@ class LuckWindow:
             "Big blind", ("All stakes",), "All stakes", 12
         )
         self.start, self.end = tk.StringVar(self.win), tk.StringVar(self.win)
+        dates = ttk.Frame(body)
+        dates.pack(fill="x", pady=(0, 7))
         for label, var in (("From", self.start), ("Through", self.end)):
-            ttk.Label(controls, text=label).pack(side="left")
-            ttk.Entry(controls, textvariable=var, width=11).pack(side="left", padx=3)
-        self.apply = ttk.Button(controls, text="Apply filters", command=self.run)
+            date_field(dates, label, var, self.run)
+        self.apply = ttk.Button(dates, text="Apply filters", command=self.run)
         self.apply.pack(side="left", padx=6)
+        ttk.Label(dates, text="DD.MM.YYYY or YYYY-MM-DD, inclusive").pack(side="left")
         options = ttk.Frame(body)
         options.pack(fill="x")
         self.all_flops = tk.BooleanVar(self.win)
